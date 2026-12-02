@@ -87,7 +87,7 @@ after release, window restoration, and shortcut reconciliation; native held-stat
 and retained external focus are then checked. The 20 ms observation interval
 makes this a conservative bound. It **does not measure physical-key-to-hook
 transit** and is not a hard real-time guarantee. Each p95 is below the existing
-100 ms usability target. A benign WebView2 class-unregistration message can appear
+100 ms usability target. A WebView2 class-unregistration message can appear
 after successful normal check exit; it is not the baseline freeze signal.
 
 The release check uses the embedded production frontend:
@@ -106,16 +106,43 @@ Local output: `app/.quality-output/ML-60-native-debug.log` and
 
 ## Completion checks and remaining desktop evidence
 
-Final verification, release-build results, and review findings are recorded below
-after they complete. The first full gate passed all maintained test suites and
-failed only two new harness complexity scores; those functions were split without
-an exception.
+`npm.cmd --prefix app run verify` — **PASS** on reviewed code at `02a2ff5`:
+origin fetch, pinned environments, formatting, TypeScript, ESLint, production
+frontend build, 130 frontend/tooling tests, 149 Rust tests (8 interactive tests
+separately ignored), 22 repository integration tests, 33 Python quality fixtures,
+and zero complexity failures. The gate checked 962 function snapshots across the
+index/worktree. No complexity exceptions were added. Local output:
+`app/.quality-output/ML-60-verify.log`.
+
+`cargo clippy --manifest-path app/src-tauri/Cargo.toml --locked --offline --features native-checks --all-targets -- -D warnings`
+— **PASS**, including the corrected readiness/cleanup harness.
+
+`npm.cmd --prefix app run package:portable` — **PASS**. The review ZIP is
+`dist/portable/MacroLoom-0.1.0-windows-x64.zip`, with checksum and provenance
+sidecars. It records clean source commit `02a2ff56ee2d0a5a3ec12400cc5d1bb1a217c0e3`.
+The extracted executable's SHA-256 matched its manifest:
+`4afd14d103546ef2fb745774279158223aa4f01151d999f4f64ee7a2284686e9`.
+Clean-machine packaging acceptance remains separate from this regression.
+
+`npm.cmd --prefix app run tauri -- build --no-bundle` — **PASS**. This also
+refreshes `app/src-tauri/target/release/macroloom.exe`, the normal `run.sh` launch
+path, rather than leaving the old local executable in place.
+
+Agent-operated packaged-app observation: launched the ZIP's extracted executable
+in `app/.quality-output/ML-60-packaged/MacroLoom/` with an isolated library. Started
+the ten-minute waiting fixture, observed Run 1/1 at 00:09, clicked the actual native
+title-bar minimize button, explicitly restored the window, and observed Run 1/1 at
+00:37. Clicking Stop restored the full library with the selected fixture retained
+and `Playback stopped; injected input released.` Normal close succeeded. No
+fixture input was due during this observation. This is a GUI smoke observation,
+not a dispatch-order or physical-F8 timing measurement.
 
 The automated native minimize operation exercises the real Windows minimize
-path. It does not establish independent manual evidence for title-bar clicking,
-taskbar clicking, or Win+D. The packaged-executable matrix, physical F8 delivery,
-and genuine failure behavior in an ordinary target application must be recorded
-separately; acceptance remains open until those observations exist.
+path. The packaged title-bar observation above supplements it. Taskbar clicking,
+Win+D, physical F8 delivery, development smoke checks for all three minimize
+methods, and the full packaged matrix with ordinary target applications and
+genuine failure behavior still need separate observations. Acceptance remains
+open until those observations exist.
 
 ## Two-axis review
 
