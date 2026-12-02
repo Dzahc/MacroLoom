@@ -5,11 +5,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  renameSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import {
+  cleanPackageDirectory,
+  publishArtifactSet,
+} from './portable-publication.ts';
 
 export const PORTABLE_TARGET = 'x86_64-pc-windows-msvc';
 export const PORTABLE_FOLDER = 'MacroLoom';
@@ -141,7 +143,7 @@ function stageFiles(inputs: PortableInputs, folder: string) {
   );
 }
 
-/** @param inputs Built executable, guide, version, and source identity. @param output Artifact directory. @param archiveWriter ZIP implementation. @returns Published review paths; build/compression failures retain prior artifacts, and cleanup removes only this invocation's temporary staging. */
+/** @param inputs Built executable, guide, version, and source identity. @param output Artifact directory. @param archiveWriter ZIP implementation. @returns Published review paths; detected publication failures roll back the prior set, with recovery copies retained if restoration also fails. */
 export function writePortablePackage(
   inputs: PortableInputs,
   output: string,
@@ -156,7 +158,7 @@ export function writePortablePackage(
     return assemblePackage(inputs, output, temporary, archiveWriter);
   } finally {
     // This exact directory was created by mkdtemp above, beneath the artifact directory.
-    rmSync(temporary, { recursive: true, force: true });
+    cleanPackageDirectory(temporary);
   }
 }
 
@@ -201,8 +203,13 @@ function assemblePackage(
     checksum: join(output, `${name}.sha256`),
     manifest: join(output, `${name}.json`),
   };
-  renameSync(archive, destinations.archive);
-  renameSync(checksum, destinations.checksum);
-  renameSync(manifest, destinations.manifest);
+  publishArtifactSet(
+    [
+      { source: archive, destination: destinations.archive },
+      { source: checksum, destination: destinations.checksum },
+      { source: manifest, destination: destinations.manifest },
+    ],
+    output,
+  );
   return destinations;
 }

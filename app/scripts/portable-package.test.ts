@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   mkdirSync,
   mkdtempSync,
@@ -36,6 +37,7 @@ const GUIDE_CONTENT = 'Portable guide fixture';
 const PERSONAL_RECORDING = '{"name":"Private recording"}';
 const PERSONAL_FILE = 'macros/private.json';
 const ARCHIVE_CONTENT = Buffer.from('Fixture archive output');
+const REPLACEMENT_ARCHIVE = Buffer.from('Different replacement archive output');
 const PREVIOUS_ARCHIVE = 'Previous accepted archive';
 const ARCHIVE_FAILURE = 'Fixture archive failure';
 const TEMPORARY_PREFIX = 'macroloom portable [$] ';
@@ -49,6 +51,48 @@ const TAURI_MANIFEST = 'app/src-tauri/tauri.conf.json';
 const CARGO_MANIFEST = 'app/src-tauri/Cargo.toml';
 const EXPAND_SCRIPT =
   "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:MACROLOOM_ARCHIVE -DestinationPath $env:MACROLOOM_EXTRACT";
+const LOCK_TIMEOUT_MS = 10_000;
+const LOCKED_SIDECARS = ['checksum', 'manifest'] as const;
+const LOCK_SCRIPT =
+  "$ErrorActionPreference = 'Stop'; $stream = [IO.File]::Open($env:MACROLOOM_LOCKED_FILE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read); try { [Console]::Out.WriteLine('locked'); [Console]::Out.Flush(); [Console]::In.ReadLine() | Out-Null } finally { $stream.Dispose() }";
+
+/** @param file Existing sidecar path. @returns A disposer after a real Windows handle permits reads but denies replacement; callers await disposal before deleting their fixture. */
+async function lockSidecar(file: string): Promise<() => Promise<void>> {
+  const child = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', LOCK_SCRIPT],
+    {
+      stdio: 'pipe',
+      windowsHide: true,
+      env: { ...process.env, MACROLOOM_LOCKED_FILE: file },
+    },
+  );
+  const closed = once(child, 'close');
+  try {
+    await Promise.race([
+      once(child.stdout, 'data', {
+        signal: AbortSignal.timeout(LOCK_TIMEOUT_MS),
+      }),
+      closed.then(
+        /** @returns Never; a lock-holder exit before readiness invalidates the regression setup. */
+        () => {
+          throw new Error(
+            'Sidecar lock process exited before acquiring its handle.',
+          );
+        },
+      ),
+    ]);
+  } catch (error) {
+    child.kill();
+    await closed;
+    throw error;
+  }
+  /** @returns Completion after the fixture releases its file handle and process pipes. */
+  return async () => {
+    child.stdin.end();
+    await closed;
+  };
+}
 
 /** @param machine PE architecture. @returns Minimal bytes sufficient to verify the executable architecture guard. */
 function executableFixture(machine: number = PE.x64): Buffer {
@@ -162,6 +206,49 @@ void test('failed packaging retains prior artifacts and cleans temporary files',
   assert.deepEqual(readFileSync(artifact.checksum), previousChecksum);
   assert.equal(readdirSync(output).length, Object.keys(artifact).length);
 });
+
+for (const sidecar of LOCKED_SIDECARS) {
+  /** Publication failures must restore the entire previous artifact set, including files replaced before the locked sidecar is reached. */
+  void test(
+    `Windows locked ${sidecar} preserves the complete previous artifact set`,
+    { skip: process.platform !== 'win32', timeout: LOCK_TIMEOUT_MS },
+    async (context) => {
+      const { inputs, output } = fixture(context);
+      const artifact = writePortablePackage(inputs, output, inspectStaging);
+      const paths = Object.values(artifact);
+      const previous = paths.map(
+        /** @param path Published file path. @returns Its previous bytes for the all-or-nothing assertion. */
+        (path) => readFileSync(path),
+      );
+      const release = await lockSidecar(artifact[sidecar]);
+      try {
+        assert.throws(
+          /** @returns Nothing; attempts to publish different ZIP bytes while a previous sidecar denies replacement. */
+          () =>
+            writePortablePackage(
+              inputs,
+              output,
+              /** @param _folder Fresh staging directory. @param archive New archive path. @returns Nothing; writes a distinguishable replacement. */
+              (_folder, archive) => {
+                writeFileSync(archive, REPLACEMENT_ARCHIVE);
+              },
+            ),
+          /EPERM|EACCES/,
+        );
+        assert.deepEqual(
+          paths.map(
+            /** @param path Published file path. @returns Actual post-failure bytes. */
+            (path) => readFileSync(path),
+          ),
+          previous,
+        );
+        assert.equal(readdirSync(output).length, paths.length);
+      } finally {
+        await release();
+      }
+    },
+  );
+}
 
 /** Invalid filenames and foreign executable targets cannot escape the artifact directory or produce a misleading x64 ZIP. */
 void test('portable inputs reject unsafe versions and invalid executable architectures', (context) => {

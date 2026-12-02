@@ -71,9 +71,14 @@ are explicitly audited for the package. Existing macros, debug symbols, and
 development/check executables are never copied from the build directory.
 
 The package is unsigned and intended for review. Generation does not establish
-clean-machine acceptance or publish a GitHub Release. Build/compression failures
-leave previous review artifacts intact; use new outputs only after the command
-succeeds. A dirty manifest identifies an uncommitted review build; rebuild from
+clean-machine acceptance or publish a GitHub Release. Publication takes an
+exclusive lock and snapshots the previous ZIP, checksum, and manifest before
+replacing any file. A later rename failure rolls back completed replacements;
+if Windows also denies rollback, the error identifies retained recovery copies
+and their journal. Use new outputs only after the command succeeds. These stable
+file paths are replaced individually, so readers must wait for completion rather
+than reading during publication. See the validation guide for recovery steps.
+A dirty manifest identifies an uncommitted review build; rebuild from
 the accepted commit for a public release. ZIP timestamps are not normalized, so
 repeatable contents do not imply byte-identical ZIPs.
 

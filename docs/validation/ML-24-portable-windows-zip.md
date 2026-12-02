@@ -38,12 +38,35 @@ artifact size/hash, and file inventory/hashes. `acceptance` remains
 Keep the manifest and checksum with the exact ZIP tested. Rebuilding can change
 the ZIP hash; rerun acceptance on the replacement rather than reusing evidence.
 
+Publication uses an exclusive `.portable-publication.lock` and creates a complete
+snapshot of existing outputs in an owned `.previous-package-*` directory before
+the first replacement. A detected publication error restores already replaced
+files in reverse order; files without predecessors are removed. Successful
+publication or rollback cleans up its snapshot and lock. Consumers must wait for
+command success before reading the three stable filenames, which are replaced
+individually; this provides rollback for detected I/O failures rather than one
+atomic filesystem switch for concurrent readers.
+
+If rollback itself fails, the command reports both failures and retains all
+previous file copies plus `recovery.json` outside disposable build staging. Stop
+packagers and release the file locks before recovering the previous set from
+those copies to the journal's recorded destinations; a null backup means that
+destination did not previously exist. Inspect interrupted runs before retrying:
+a stale publication lock must be removed only after confirming that no publisher
+is running and recovering the previous set if needed. Cleanup errors are reported
+without hiding publication errors or treating a completed transaction as failed.
+
 Automated regression coverage in `app/scripts/portable-package.test.ts` includes:
 
 - Exclusion and preservation of private macros and symbols beside build output.
 - File inventory, source/dirty provenance, and matching artifact checksum.
 - Preservation of previous artifacts and removal of temporary staging when ZIP
   creation fails after writing a partial archive.
+- Real Windows read handles denying checksum or manifest replacement: each
+  publication fails and all three previous artifacts remain byte-identical.
+- Deterministic publication/rollback checks for success, later-sidecar failures,
+  a first publication without previous files, exclusive lock ownership, and
+  complete recovery-copy retention if rollback is denied.
 - Rejection of unsafe versions, malformed/non-x64 executable headers, version
   disagreement, and unaudited additional resources/sidecars.
 - A Windows ZIP creation/extraction round trip, using paths containing spaces
@@ -133,6 +156,26 @@ how to restore write access or move the app. Do not introduce an AppData fallbac
 or advise elevation as the packaging fix.
 
 ## Recorded results
+
+December 1, 2026 — publication failure follow-up:
+
+- Before the fix,
+  `node --test --test-name-pattern="Windows locked" app/scripts/portable-package.test.ts`
+  failed both checksum and manifest lock cases: after `EPERM`, the ZIP had new
+  bytes while one or both sidecars retained previous bytes. The regression uses
+  a real Windows handle with read sharing permitted and replacement denied.
+- After the fix,
+  `node --test app/scripts/portable-publication.test.ts app/scripts/portable-package.test.ts`
+  — **PASS**, 14 tests. Both native lock cases preserve every previous file byte;
+  deterministic tests also cover first-publication cleanup, lock ownership,
+  reverse rollback, continued independent restorations, and retention of all
+  previous recovery copies if one restoration is denied.
+- `npm.cmd --prefix app run verify` — **PASS**, exit 0, against refreshed
+  `origin/develop` at `31c524695efa40260f9eb8bdd888a84ac52c983c`. All formatting,
+  type/lint/build checks, 130 frontend/tooling tests, 169 Rust tests (seven
+  interactive cases ignored), 33 Python fixtures, and 115 function/closure checks
+  across index and worktree passed with no complexity exceptions. Log:
+  `app/.quality-output/ML-24-publication-verify.log`.
 
 December 1, 2026 — implementation workstation, not a clean acceptance machine:
 
