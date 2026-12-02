@@ -47,18 +47,18 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetClientRect, GetCursorPos, GetForegroundWindow,
     GetMessageW, GetSystemMetrics, GetWindowLongW, GetWindowPlacement, GetWindowRect,
-    GetWindowThreadProcessId, KillTimer, PeekMessageW, PostThreadMessageW, SetTimer,
-    SetWindowLongW, SetWindowPlacement, SetWindowPos, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, GWL_EXSTYLE, GWL_STYLE, HHOOK, HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST,
-    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT,
-    PBT_APMSUSPEND, PM_NOREMOVE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, USER_TIMER_MINIMUM, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WINDOWPLACEMENT, WM_APP, WM_CANCELMODE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCDESTROY, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WS_EX_NOACTIVATE, WS_MAXIMIZE,
-    WS_MAXIMIZEBOX, WS_THICKFRAME,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, KillTimer, PeekMessageW,
+    PostThreadMessageW, SetTimer, SetWindowLongW, SetWindowPlacement, SetWindowPos,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, GWL_EXSTYLE, GWL_STYLE, HHOOK,
+    HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED,
+    MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT, PBT_APMSUSPEND, PM_NOREMOVE, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+    USER_TIMER_MINIMUM, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOWPLACEMENT, WM_APP, WM_CANCELMODE,
+    WM_DISPLAYCHANGE, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER, WS_EX_NOACTIVATE, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 
 static ENGINE: OnceLock<Arc<Session>> = OnceLock::new();
@@ -117,7 +117,7 @@ const LAST_CAPTURE_KEY: u16 = 254;
 const FIRST_PLAYBACK_KEY: u16 = 1;
 const GENERIC_MODIFIERS: [u16; 3] = [0x10, 0x11, 0x12];
 const SNAPSHOT_MODIFIERS: [u16; 8] = [0xa2, 0xa3, 0xa0, 0xa1, 0xa4, 0xa5, 0x5b, 0x5c];
-const LEFT_MOUSE_KEY: u16 = 1;
+pub(crate) const LEFT_MOUSE_KEY: u16 = 1;
 const RIGHT_MOUSE_KEY: u16 = 2;
 const SNAPSHOT_BUTTONS: [(u16, MouseButton); 2] = [
     (LEFT_MOUSE_KEY, MouseButton::Left),
@@ -676,6 +676,7 @@ pub struct FullWindowPlacement {
 pub struct DesktopWindow {
     constraints: Box<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
     hwnd: isize,
+    last_bounds: Cell<Option<RECT>>,
 }
 
 impl DesktopWindow {
@@ -684,6 +685,7 @@ impl DesktopWindow {
         let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
         Ok(Self {
             hwnd,
+            last_bounds: Cell::new(None),
             constraints: Box::new(move |compact| {
                 // Captured Tauri ownership keeps the HWND alive and applies only toolkit size constraints.
                 if compact {
@@ -704,6 +706,7 @@ impl DesktopWindow {
     fn unconstrained(hwnd: isize) -> Self {
         Self {
             hwnd,
+            last_bounds: Cell::new(None),
             constraints: Box::new(|_| Ok(())),
         }
     }
@@ -745,17 +748,26 @@ impl DesktopWindow {
         if moved == 0 {
             return Err(WINDOW_MOVE_ERROR.into());
         }
+        self.last_bounds.set(Some(bounds));
         Ok(())
     }
 
-    /// Returns actual physical frame bounds, propagating failure instead of assuming hidden-library geometry.
+    /// Reads physical geometry, retaining the last real frame while minimized instead of persisting Windows' iconic sentinel.
     fn bounds(&self) -> Result<RECT, String> {
+        // SAFETY: this adapter retains the owned live main window throughout this synchronous query.
+        if unsafe { IsIconic(self.hwnd as HWND) } != 0 {
+            return self
+                .last_bounds
+                .get()
+                .ok_or_else(|| WINDOW_BOUNDS_ERROR.into());
+        }
         // SAFETY: zero is a valid initialized RECT representation, and the live HWND writes only this local value.
         let mut bounds: RECT = unsafe { std::mem::zeroed() };
         // SAFETY: bounds points to initialized writable storage for this synchronous OS call.
         if unsafe { GetWindowRect(self.hwnd as HWND, &mut bounds) } == 0 {
             return Err(WINDOW_BOUNDS_ERROR.into());
         }
+        self.last_bounds.set(Some(bounds));
         Ok(bounds)
     }
 
@@ -888,6 +900,9 @@ impl WindowAdapter for DesktopWindow {
 
     /// Applies DPI/work-area corrections after compact movement only when the actual frame needs changing.
     fn fit(&mut self, size: ContentSize) -> Result<(), String> {
+        if !displayed_window(self.hwnd) {
+            return Ok(());
+        }
         let current = self.bounds()?;
         let position = Position {
             x: current.left,
@@ -903,6 +918,12 @@ impl WindowAdapter for DesktopWindow {
         }
         self.place(fitted, true)
     }
+}
+
+/// Returns whether an owned frame has a displayed rectangle; occlusion by other windows does not change this policy.
+fn displayed_window(hwnd: isize) -> bool {
+    // SAFETY: callers retain their live owned window; both Win32 queries accept the handle by value and retain no pointers.
+    unsafe { IsWindowVisible(hwnd as HWND) != 0 && IsIconic(hwnd as HWND) == 0 }
 }
 
 /// Clamps a decorated physical frame to its nearest monitor work area, failing if its content cannot fit.
@@ -1770,6 +1791,8 @@ const KEY_FOCUS_REQUIRED: &str =
 const KEY_FOCUS_LOST: &str = "The isolated check lost foreground focus during shortcut delivery";
 #[cfg(feature = "native-checks")]
 const KEY_DELIVERY_FAILED: &str = "Control hook delivery missing";
+#[cfg(feature = "native-checks")]
+const CHECK_STOP_NOT_CONSUMED: &str = "Native F8 check was not consumed";
 
 #[cfg(feature = "native-checks")]
 /// Owns one isolated observation thread; dropping it stops the pump and releases its test hook before returning.
@@ -1945,6 +1968,109 @@ fn external_delivery_target() -> Result<(ExternalDeliveryTarget, HWND), String> 
     }
     Ok((target, hwnd))
 }
+
+#[cfg(feature = "native-checks")]
+/// Retains a blank external process while native playback checks send bounded harmless input to its client area.
+pub(crate) struct PlaybackCheckTarget {
+    _process: ExternalDeliveryTarget,
+    hwnd: isize,
+}
+#[cfg(feature = "native-checks")]
+impl PlaybackCheckTarget {
+    /// Opens only an owned empty target, rejecting physical holds before any check input can be injected.
+    pub(crate) fn new() -> Result<Self, String> {
+        playback_inputs_released()?;
+        let (process, hwnd) = external_delivery_target()?;
+        position_playback_target(hwnd)?;
+        Ok(Self {
+            _process: process,
+            hwnd: hwnd as isize,
+        })
+    }
+    /// Focuses the disposable target before a sample; product transitions must retain this foreground.
+    pub(crate) fn focus(&self) -> Result<(), String> {
+        // SAFETY: the child process retains this verified live target handle throughout the check.
+        if unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(self.hwnd as HWND)
+        } == 0
+        {
+            return Err(EXTERNAL_FOCUS_FAILED.into());
+        }
+        self.require_focus()
+    }
+    /// Verifies external focus without attempting to repair a product focus regression.
+    pub(crate) fn require_focus(&self) -> Result<(), String> {
+        // SAFETY: read-only foreground observation retains no pointers or borrowed handles.
+        if unsafe { GetForegroundWindow() } as isize == self.hwnd {
+            Ok(())
+        } else {
+            Err(EXTERNAL_FOCUS_LOST.into())
+        }
+    }
+    /// Returns the blank target's physical client center, away from title-bar controls.
+    pub(crate) fn point(&self) -> Result<(i32, i32), String> {
+        const HALF: i32 = 2;
+        let mut rect = RECT::default();
+        // SAFETY: this owned child remains live; initialized local outputs are borrowed only for these calls.
+        if unsafe { GetClientRect(self.hwnd as HWND, &mut rect) } == 0 {
+            return Err(WINDOW_BOUNDS_ERROR.into());
+        }
+        let mut point = POINT {
+            x: rect.right / HALF,
+            y: rect.bottom / HALF,
+        };
+        if unsafe { ClientToScreen(self.hwnd as HWND, &mut point) } == 0 {
+            return Err(WINDOW_BOUNDS_ERROR.into());
+        }
+        Ok((point.x, point.y))
+    }
+}
+
+#[cfg(feature = "native-checks")]
+/// Places only the blank owned target in its monitor's lower-right work area, away from the check's compact toolbar.
+fn position_playback_target(hwnd: HWND) -> Result<(), String> {
+    let bounds = configure_bounds(hwnd as isize)?;
+    // SAFETY: the fixture process owns hwnd; the OS retains its monitor for this synchronous query.
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let display = configure_monitor(monitor)?;
+    // SAFETY: only this test-owned child is moved; NOACTIVATE preserves its already established focus.
+    if unsafe {
+        SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            display.work.right - (bounds.right - bounds.left),
+            display.work.bottom - (bounds.bottom - bounds.top),
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    } == 0
+    {
+        return Err(WINDOW_MOVE_ERROR.into());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "native-checks")]
+/// Drives a fresh non-injected F8 callback through the production handler and queued cleanup, without injecting a desktop control key.
+pub(crate) fn check_physical_stop() -> Result<std::time::Instant, String> {
+    let input = KBDLLHOOKSTRUCT {
+        vkCode: u32::from(STOP_KEY),
+        ..Default::default()
+    };
+    let start = std::time::Instant::now();
+    if !handle_keyboard(&input, WM_KEYDOWN as usize) || !handle_keyboard(&input, WM_KEYUP as usize)
+    {
+        return Err(CHECK_STOP_NOT_CONSUMED.into());
+    }
+    Ok(start)
+}
+
+#[cfg(feature = "native-checks")]
+/// Observes fixture-owned native holds; the caller rejects physical input before starting each sample.
+pub(crate) fn check_input_held(key: u16) -> bool {
+    key_held(key)
+}
 #[cfg(feature = "native-checks")]
 /// Waits boundedly for the unique child window and verifies its process identity before returning its OS-owned handle.
 fn wait_external_window(target: &mut ExternalDeliveryTarget, title: &str) -> Result<HWND, String> {
@@ -2004,6 +2130,9 @@ fn point_in_window(hwnd: isize, point: POINT) -> Result<bool, String> {
     let mut rect: RECT = unsafe { std::mem::zeroed() };
     if unsafe { GetWindowRect(hwnd as HWND, &mut rect) } == 0 {
         return Err(WINDOW_BOUNDS_ERROR.into());
+    }
+    if !displayed_window(hwnd) {
+        return Ok(false);
     }
     Ok(
         point.x >= rect.left
@@ -2688,6 +2817,85 @@ mod native_view_tests {
     const FRAME_MIDPOINT_DIVISOR: i32 = 2;
     const CURSOR_RESTORE_FAILED: &str =
         "Could not restore the native check's original cursor position";
+
+    #[test]
+    #[ignore = "Requires an interactive Windows desktop; minimizes only disposable native windows"]
+    /// Minimized/hidden compact frames stay invisible, never collide, and retain their visible anchor through terminal restoration.
+    fn minimized_compact_bounds_preserve_visibility_and_restoration() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IsIconic, IsWindowVisible, SW_HIDE, SW_MINIMIZE,
+        };
+        enable_physical_dpi();
+        let windows = TestWindows::new();
+        let target = windows.focus_target();
+        let full = rectangle(windows.main);
+        let mut view = WindowView::new(DesktopWindow::unconstrained(windows.main as isize));
+        let compact = ViewRequest {
+            compact: true,
+            width: MIN_CONTENT_WIDTH,
+            height: CONTENT_HEIGHT,
+        };
+        assert!(view.update(compact).error.is_none());
+        let anchor = rectangle(windows.main);
+        // SAFETY: both calls act only on the test-owned frame; target focus was established before this transition.
+        unsafe {
+            ShowWindow(windows.main, SW_MINIMIZE);
+        }
+        let iconic = rectangle(windows.main);
+        for _ in 0..STATUS_UPDATES {
+            assert!(view.refresh().error.is_none());
+        }
+        // SAFETY: by-value visibility observation of the owned live fixture window.
+        assert_ne!(unsafe { IsIconic(windows.main) }, 0);
+        assert_eq!(rectangle(windows.main), iconic);
+        assert!(!point_in_window(
+            windows.main as isize,
+            POINT {
+                x: iconic.0,
+                y: iconic.1
+            }
+        )
+        .expect("Invisible collision query"));
+        assert!(view
+            .update(ViewRequest {
+                compact: false,
+                ..compact
+            })
+            .error
+            .is_none());
+        assert_eq!(rectangle(windows.main), full);
+        // SAFETY: these read-only observations retain no pointers or borrowed handles.
+        assert_eq!(unsafe { IsIconic(windows.main) }, 0);
+        assert_eq!(unsafe { GetForegroundWindow() }, target);
+        assert!(view.update(compact).error.is_none());
+        assert_eq!(
+            rectangle(windows.main),
+            anchor,
+            "Minimized sentinel must not become the next compact anchor"
+        );
+        // SAFETY: only this disposable frame is hidden; its normal rectangle remains owned and readable.
+        unsafe {
+            ShowWindow(windows.main, SW_HIDE);
+        }
+        assert!(view.refresh().error.is_none());
+        assert_eq!(unsafe { IsWindowVisible(windows.main) }, 0);
+        assert!(!point_in_window(
+            windows.main as isize,
+            POINT {
+                x: anchor.0,
+                y: anchor.1
+            }
+        )
+        .expect("Hidden collision query"));
+        assert!(view
+            .update(ViewRequest {
+                compact: false,
+                ..compact
+            })
+            .error
+            .is_none());
+        assert_eq!(rectangle(windows.main), full);
+    }
 
     #[test]
     #[ignore = "Requires an interactive Windows desktop; injects one bounded title-bar drag on a disposable native window"]

@@ -1,0 +1,106 @@
+# ML-60 — Minimized playback validation
+
+Specification: [issue #60](https://github.com/Dzahc/MacroLoom/issues/60) and
+[owner-approved decisions](../specs/ML-60-minimized-playback.md).
+
+## Diagnosis and regression
+
+The original freeze was reproduced twice with real saved playback and no input
+due for ten minutes:
+
+```powershell
+cargo run --manifest-path app/src-tauri/Cargo.toml --locked --offline --features native-checks --bin minimized-playback-check
+```
+
+Both baseline runs failed with `Native event loop froze after minimizing playback`.
+A watchdog bounded the isolated check; ordinary user macros were never replayed.
+
+Targeted, temporary instrumentation established the cause: minimization generated
+a native move notification with the iconic rectangle
+`(-32000, -32000, -31724, -31955)`. `presentation::window_event` called compact
+`refresh`, and `DesktopWindow::fit` clamped that rectangle into the work area with
+`SetWindowPos`. Windows kept the window iconic and emitted another move
+notification with the same rectangle. Every observed callback returned through
+both fitting and event emission, then repeated. This was event-loop starvation,
+not an established WebView2 deadlock or a blocked input-injection call.
+
+Changing only the minimized-window fitting guard made that same reproduction
+pass. The final fix also excludes hidden frames, preserves the last non-iconic
+physical rectangle for restoration/remembered placement, and excludes invisible
+frames from input collision checks. The temporary trace was removed.
+
+Status delivery now uses a dedicated worker with at most one pending complete
+display state. Revision selection and native presentation preconditions remain
+synchronous, short, and independent of external delivery. Progress may be
+coalesced; subsequent idle snapshots retain the latest presentation and session
+error state.
+
+## Deterministic checks
+
+The new delivery tests verify that a deliberately stalled external consumer
+cannot block publication and that recovery receives the newest error state,
+discarding intermediate progress and stale revisions. The blocked-publication
+check was observed failing before the asynchronous delivery implementation.
+
+```powershell
+cargo test --manifest-path app/src-tauri/Cargo.toml --locked --offline delivery_tests -- --nocapture
+```
+
+Result: **PASS**, two tests. Existing session/playback coverage retains event tie
+ordering, speed, repetitions, waits, release ownership, injection failure,
+cancel/cleanup behavior, and persistent error semantics.
+
+## Interactive native automation
+
+These checks require an unlocked, quiet desktop and free F8/F9/F10. They run
+outside the unattended verification gate and are not manual observations.
+
+```powershell
+cargo test --manifest-path app/src-tauri/Cargo.toml --locked --offline minimized_compact_bounds_preserve_visibility_and_restoration -- --ignored --test-threads=1 --nocapture
+cargo test --manifest-path app/src-tauri/Cargo.toml --locked --offline native_compact_bounds_focus_and_maximized_restoration -- --ignored --test-threads=1 --nocapture
+cargo clippy --manifest-path app/src-tauri/Cargo.toml --locked --offline --features native-checks --all-targets -- -D warnings
+```
+
+The new visibility/placement check was observed failing on the original collision
+behavior and passes with the fix. It verifies repeated minimized refresh,
+unchanged iconic bounds, hidden/minimized collision exclusion, full restoration,
+external focus, and preservation of the next compact anchor.
+
+The real Tauri check passes three repeated minimize/restore cycles, native Stop
+during an event wait, an actual F24 hold, an actual left-button drag in a disposable
+blank external target, and an infinite-repeat interval. It also observes the third
+run of finite playback at 2x and successful natural completion/restoration.
+
+Reference environment: Windows build 26200.9974, 25H2, x64; Intel Core i7-11700F;
+WebView2 Runtime 158.0.4370.45. Latest debug results:
+
+| Minimized state | Samples | Callback-to-Idle p95 |
+| --------------- | ------: | -------------------: |
+| Event wait      |      20 |           20.6649 ms |
+| Held F24        |      20 |           20.6429 ms |
+| Active drag     |      20 |           20.6224 ms |
+| Repeat interval |      20 |           20.7574 ms |
+
+F8 is supplied as a fresh non-injected callback to the production native handler,
+including its real cancellation/control queue and cleanup. Timing ends at Idle,
+after release, window restoration, and shortcut reconciliation; native held-state
+and retained external focus are then checked. The 20 ms observation interval
+makes this a conservative bound. It **does not measure physical-key-to-hook
+transit** and is not a hard real-time guarantee. Each p95 is below the existing
+100 ms usability target. A benign WebView2 class-unregistration message can appear
+after successful normal check exit; it is not the baseline freeze signal.
+
+Local output: `app/.quality-output/ML-60-native-debug.log`.
+
+## Completion checks and remaining desktop evidence
+
+Final verification, release-build results, and review findings are recorded below
+after they complete. The first full gate passed all maintained test suites and
+failed only two new harness complexity scores; those functions were split without
+an exception.
+
+The automated native minimize operation exercises the real Windows minimize
+path. It does not establish independent manual evidence for title-bar clicking,
+taskbar clicking, or Win+D. The packaged-executable matrix, physical F8 delivery,
+and genuine failure behavior in an ordinary target application must be recorded
+separately; acceptance remains open until those observations exist.
