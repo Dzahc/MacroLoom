@@ -139,10 +139,17 @@ not a dispatch-order or physical-F8 timing measurement.
 
 The automated native minimize operation exercises the real Windows minimize
 path. The packaged title-bar observation above supplements it. Taskbar clicking,
-Win+D, physical F8 delivery, development smoke checks for all three minimize
-methods, and the full packaged matrix with ordinary target applications and
-genuine failure behavior still need separate observations. Acceptance remains
-open until those observations exist.
+development smoke checks for all three minimize methods, and the full packaged
+matrix with ordinary target applications and genuine failure behavior still need
+separate observations. Acceptance remains open until those observations exist.
+
+## Owner manual confirmation
+
+After testing the rebuilt application, the owner reported: "I tested and verified
+with Win D and F8 and it worked as expected." This confirms successful manual
+Win+D minimization and F8 Stop behavior for the owner's reproduction. It is
+separate from the automated callback timing measurements and does not assert an
+unreported per-case test matrix or taskbar observation.
 
 ## Two-axis review
 
