@@ -12,6 +12,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
+    "package:portable": "node scripts/package-portable.ts",
     "format": "prettier --ignore-path ../.prettierignore --write .. && cargo fmt --manifest-path src-tauri/Cargo.toml",
     "format:check": "prettier --ignore-path ../.prettierignore --check .. && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check",
     "typecheck": "tsc --noEmit",

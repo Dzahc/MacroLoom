@@ -1,6 +1,6 @@
 # MacroLoom
 
-MacroLoom is a Windows desktop application for recording mouse and keyboard actions across ordinary applications and replaying them as reusable macros. The intended workflow is to record a sequence, save it locally, then select and play it whenever the task needs repeating. The planned library also supports naming, playback speed, repetition, and deletion.
+MacroLoom is a Windows desktop application for recording mouse and keyboard actions across ordinary applications and replaying them as reusable macros. Record a sequence, save it locally, then select and play it whenever the task needs repeating. The library supports naming, playback speed, repetition, and deletion.
 
 The initial release targets Windows 11. See the [product requirements](docs/agents/PRD.md) for the feature scope and design decisions.
 
@@ -44,6 +44,44 @@ npm.cmd run tauri -- build --no-bundle
 
 The executable is written to `app/src-tauri/target/release/macroloom.exe`, relative to the repository root.
 
+## Portable Windows review ZIP (ML-24)
+
+After the pinned development setup, run from the repository root on Windows:
+
+```powershell
+npm.cmd --prefix app run package:portable
+```
+
+From Git Bash, run `bash ./build-package.sh` from the repository root.
+
+This builds the production frontend and the locked, offline Windows x64 Rust
+release, with no installer. It uses fresh staging and an explicit file allowlist
+to produce these review artifacts in `dist/portable/`:
+
+- `MacroLoom-0.1.0-windows-x64.zip`, containing `MacroLoom/MacroLoom.exe` and
+  `MacroLoom/README.txt` (the [portable-use guide](docs/portable-windows.md)).
+- A matching `.zip.sha256` checksum.
+- A `.zip.json` build manifest recording the source commit, dirty-worktree status,
+  target, artifact checksum, and checksums of packaged files.
+
+The executable embeds the production frontend and statically links the MSVC
+runtime through Tauri's release build. WebView2 remains a separately installed
+prerequisite. Tauri resource/sidecar declarations fail packaging until their files
+are explicitly audited for the package. Existing macros, debug symbols, and
+development/check executables are never copied from the build directory.
+
+The package is unsigned and intended for review. Generation does not establish
+clean-machine acceptance or publish a GitHub Release. Build/compression failures
+leave previous review artifacts intact; use new outputs only after the command
+succeeds. A dirty manifest identifies an uncommitted review build; rebuild from
+the accepted commit for a public release. ZIP timestamps are not normalized, so
+repeatable contents do not imply byte-identical ZIPs.
+
+Before acceptance, follow the [ML-24 validation checklist](docs/validation/ML-24-portable-windows-zip.md)
+on a clean Windows 11 x64 physical machine or VM. The guide covers writable
+extraction, WebView2 remediation, shared input, local storage/cache behavior,
+backups, and upgrading into a separate folder.
+
 ## Global controls (ML-48)
 
 Current global controls are **F9 Record**, **F10 Play**, and **F8 Stop**. Select a
@@ -85,7 +123,6 @@ retain the entry. Success and error toasts dismiss automatically after four
 seconds; deletion has no separate error banner or Retry control. While disk work
 is pending, the banner names the macro and actions are disabled, while selection
 and scrolling remain available. See [ML-21 validation](docs/validation/ML-21-validation.md).
-Native Record/Stop/Play and property-save integration belong to later stories.
 The loader never executes saved input. Browser-only previews retain
 the ML-9 controlled samples because they cannot access native storage.
 
@@ -105,8 +142,8 @@ The ML-8 live input prototype remains available explicitly in a debug build:
 npm.cmd --prefix app run tauri -- dev --features input-prototype
 ```
 
-This feature starts the prototype's native hooks and F9/F8 shortcuts. Default
-builds do not start hooks or register shortcuts, and reject live input commands.
+This feature selects the prototype's native input view in debug builds. Ordinary
+builds use the saved-library recording/playback workflow and F9/F10/F8 controls.
 Release builds disable the prototype even if the feature is supplied. See
 [ML-9 validation](docs/validation/ML-9-validation.md) for checks and scope decisions.
 
