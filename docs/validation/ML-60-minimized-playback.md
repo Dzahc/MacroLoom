@@ -72,14 +72,14 @@ blank external target, and an infinite-repeat interval. It also observes the thi
 run of finite playback at 2x and successful natural completion/restoration.
 
 Reference environment: Windows build 26200.9974, 25H2, x64; Intel Core i7-11700F;
-WebView2 Runtime 158.0.4370.45. Latest debug results:
+WebView2 Runtime 158.0.4370.45. Latest debug and optimized release results:
 
-| Minimized state | Samples | Callback-to-Idle p95 |
-| --------------- | ------: | -------------------: |
-| Event wait      |      20 |           20.6649 ms |
-| Held F24        |      20 |           20.6429 ms |
-| Active drag     |      20 |           20.6224 ms |
-| Repeat interval |      20 |           20.7574 ms |
+| Minimized state | Samples per build |  Debug p95 | Release p95 |
+| --------------- | ----------------: | ---------: | ----------: |
+| Event wait      |                20 | 40.7801 ms |  20.6775 ms |
+| Held F24        |                20 | 20.7430 ms |  20.7982 ms |
+| Active drag     |                20 | 20.6718 ms |  20.7268 ms |
+| Repeat interval |                20 | 28.1489 ms |  20.7772 ms |
 
 F8 is supplied as a fresh non-injected callback to the production native handler,
 including its real cancellation/control queue and cleanup. Timing ends at Idle,
@@ -90,7 +90,19 @@ transit** and is not a hard real-time guarantee. Each p95 is below the existing
 100 ms usability target. A benign WebView2 class-unregistration message can appear
 after successful normal check exit; it is not the baseline freeze signal.
 
-Local output: `app/.quality-output/ML-60-native-debug.log`.
+The release check uses the embedded production frontend:
+
+```powershell
+cargo run --release --manifest-path app/src-tauri/Cargo.toml --locked --offline --features native-checks,tauri/custom-protocol --bin minimized-playback-check
+```
+
+Result: **PASS** in both build modes. The check requires actual rendered React
+controls before playback and restored idle controls before success. An earlier
+release attempt exposed a harness lifecycle assumption; observation registration
+now happens after Tauri setup, when the managed session is available.
+
+Local output: `app/.quality-output/ML-60-native-debug.log` and
+`app/.quality-output/ML-60-native-release.log`.
 
 ## Completion checks and remaining desktop evidence
 

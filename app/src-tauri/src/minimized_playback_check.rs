@@ -41,6 +41,8 @@ const TERMINAL_MINIMIZED: &str = "Terminal cleanup left the window minimized";
 const STOP_TOO_SLOW: &str = "Native Stop p95 exceeded the existing 100 ms target";
 const FINITE_FAILED: &str = "Finite minimized playback did not complete its configured runs";
 const COMPLETION_MINIMIZED: &str = "Completion left the window minimized";
+const MAIN_READY: &str = "Boolean(document.querySelector('[data-action=record]') && document.querySelector('[data-macro-id]'))";
+const IDLE_READY: &str = "Boolean(document.querySelector('[data-action=record]')?.disabled === false && document.querySelector('[data-action=stop]')?.disabled === true)";
 const CLEANUP_GRACE: Duration = Duration::from_secs(1);
 static CHECK_SESSION: OnceLock<Arc<Session>> = OnceLock::new();
 
@@ -211,6 +213,20 @@ fn heartbeat(window: &WebviewWindow) -> Result<(), String> {
     receiver
         .recv_timeout(HEARTBEAT_TIMEOUT)
         .map_err(|_| FROZEN_EVENT_LOOP.to_string())
+}
+
+/// Reads actual rendered controls, excluding loading/error pages and stale active controls from successful restoration.
+fn ui_ready(webview: &tauri::Webview, script: &str) -> Result<bool, String> {
+    let (sender, receiver) = mpsc::channel();
+    webview
+        .eval_with_callback(script, move |value| {
+            let _ = sender.send(value);
+        })
+        .map_err(|error| error.to_string())?;
+    let value = receiver
+        .recv_timeout(HEARTBEAT_TIMEOUT)
+        .map_err(|error| error.to_string())?;
+    serde_json::from_str(&value).map_err(|error| error.to_string())
 }
 
 /// Starts real saved playback, minimizes during its event wait, and checks both backend and window liveness.
@@ -437,10 +453,12 @@ fn verify_completion(
 
 /// Exercises repeated minimize/restore before the benchmark, then normally closes only the owned application.
 fn check(window: WebviewWindow, session: Arc<Session>) -> Result<(), String> {
+    wait_for(|| ui_ready(window.as_ref(), MAIN_READY))?;
     for _ in 0..RESTORE_CYCLES {
         reproduce(&window, &session)?;
     }
     benchmark(&window, &session)?;
+    wait_for(|| ui_ready(window.as_ref(), IDLE_READY))?;
     window.close().map_err(|error| error.to_string())
 }
 
@@ -473,6 +491,8 @@ pub fn run() {
                     .get_webview_window(crate::MAIN_WINDOW_LABEL)
                     .expect("Owned main window");
                 let session = app.state::<Arc<Session>>().inner().clone();
+                // Page readiness follows Tauri setup; build() itself does not guarantee that managed session state exists.
+                assert!(CHECK_SESSION.set(session.clone()).is_ok());
                 if let Err(error) = check(window, session) {
                     cancel_check();
                     eprintln!("FAIL: {error}");
@@ -482,10 +502,6 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("Native minimize fixture app");
-    // This isolated executable constructs exactly one app/session before starting native event dispatch.
-    assert!(CHECK_SESSION
-        .set(app.state::<Arc<Session>>().inner().clone())
-        .is_ok());
     let result = app.run_return(|_, _| {});
     finished.store(true, Ordering::Release);
     assert_eq!(result, SUCCESS, "Native fixture must exit normally");
