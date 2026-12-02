@@ -39,7 +39,7 @@ pub struct NativePlatform {
     delivery: Delivery<Publication>,
 }
 impl NativePlatform {
-    /// Binds the running Tauri application without starting any native input.
+    /// Binds the running Tauri application and starts bounded display delivery without starting native input.
     pub fn new(app: AppHandle) -> Self {
         let delivery_app = app.clone();
         Self {

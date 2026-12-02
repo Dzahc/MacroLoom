@@ -104,3 +104,18 @@ path. It does not establish independent manual evidence for title-bar clicking,
 taskbar clicking, or Win+D. The packaged-executable matrix, physical F8 delivery,
 and genuine failure behavior in an ordinary target application must be recorded
 separately; acceptance remains open until those observations exist.
+
+## Two-axis review
+
+Reviewed against starting commit `f6723ee`.
+
+- Standards: one harness ownership finding was fixed. Failure/watchdog cleanup
+  now signals the actual backend session and allows owned input cleanup; it never
+  guesses a key/button to release from an expected scenario. Narrow re-review
+  reports **zero remaining actionable findings**.
+- Spec: **zero confirmed production implementation defects**, with the manual
+  acceptance evidence gap above still open.
+- Scope note: starting a first session while the application is already minimized
+  has no prior visible frame cached and may reject its geometry save. ML-60's
+  reproduced scenario is minimization during an already active playback session;
+  broader minimized-start support was not implemented or validated here.

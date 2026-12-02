@@ -4,7 +4,7 @@ use crate::library_commands::LibraryService;
 use crate::repository::Repository;
 use crate::session::{Phase, Session, ACTIVE_SESSION};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{Manager, WebviewWindow};
 
@@ -41,7 +41,8 @@ const TERMINAL_MINIMIZED: &str = "Terminal cleanup left the window minimized";
 const STOP_TOO_SLOW: &str = "Native Stop p95 exceeded the existing 100 ms target";
 const FINITE_FAILED: &str = "Finite minimized playback did not complete its configured runs";
 const COMPLETION_MINIMIZED: &str = "Completion left the window minimized";
-static CHECK_HELD_KEY: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+const CLEANUP_GRACE: Duration = Duration::from_secs(1);
+static CHECK_SESSION: OnceLock<Arc<Session>> = OnceLock::new();
 
 /// Owns only the unique temporary library created by this invocation.
 struct CheckLibrary(std::path::PathBuf);
@@ -59,17 +60,11 @@ impl Drop for CheckLibrary {
     }
 }
 
-/// Releases only the hold expected by the active isolated sample after cancellation or watchdog failure.
-fn release_check_hold() {
-    use crate::{Held, MouseButton};
-    let key = CHECK_HELD_KEY.swap(0, Ordering::AcqRel);
-    let held = match key {
-        FIXTURE_VK => Some(Held::Key(FIXTURE_VK, 0, false)),
-        crate::windows::LEFT_MOUSE_KEY => Some(Held::Button(MouseButton::Left)),
-        _ => None,
-    };
-    if let Some(held) = held {
-        let _ = crate::windows::release(held);
+/// Signals backend cancellation and permits owned cleanup before test-process failure; never guesses which physical inputs to release.
+fn cancel_check() {
+    if let Some(session) = CHECK_SESSION.get() {
+        let _ = session.signal_stop(false);
+        std::thread::sleep(CLEANUP_GRACE);
     }
 }
 
@@ -309,7 +304,6 @@ fn begin_sample(
 ) -> Result<(), String> {
     target.focus()?;
     wait_for(|| Ok(crate::windows::playback_inputs_released().is_ok()))?;
-    CHECK_HELD_KEY.store(scenario.held().unwrap_or_default(), Ordering::Release);
     session.play_macro_requested(session.start_request()?.ok_or(ACTIVE_SESSION)?, id)?;
     wait_for(|| match scenario.held() {
         Some(key) => Ok(crate::windows::check_input_held(key)),
@@ -332,7 +326,6 @@ fn measured_stop(
     wait_for(|| Ok(session.snapshot()?.phase == Phase::Idle))?;
     let elapsed = start.elapsed();
     crate::windows::playback_inputs_released()?;
-    CHECK_HELD_KEY.store(0, Ordering::Release);
     target.require_focus()?;
     if window.is_minimized().map_err(|error| error.to_string())? {
         return Err(TERMINAL_MINIMIZED.into());
@@ -370,8 +363,7 @@ fn measure_scenario(
     for _ in 0..SAMPLES {
         let result = stop_sample(window, session, target, scenario, id);
         if result.is_err() {
-            let _ = session.signal_stop(false);
-            release_check_hold();
+            cancel_check();
         }
         samples.push(result?);
     }
@@ -461,7 +453,7 @@ pub fn run() {
     std::thread::spawn(move || {
         std::thread::sleep(TIMEOUT);
         if !watchdog.load(Ordering::Acquire) {
-            release_check_hold();
+            cancel_check();
             eprintln!("FAIL: ML-60 native minimize/restore watchdog expired");
             std::process::exit(FAILURE);
         }
@@ -482,6 +474,7 @@ pub fn run() {
                     .expect("Owned main window");
                 let session = app.state::<Arc<Session>>().inner().clone();
                 if let Err(error) = check(window, session) {
+                    cancel_check();
                     eprintln!("FAIL: {error}");
                     std::process::exit(FAILURE);
                 }
@@ -489,6 +482,10 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("Native minimize fixture app");
+    // This isolated executable constructs exactly one app/session before starting native event dispatch.
+    assert!(CHECK_SESSION
+        .set(app.state::<Arc<Session>>().inner().clone())
+        .is_ok());
     let result = app.run_return(|_, _| {});
     finished.store(true, Ordering::Release);
     assert_eq!(result, SUCCESS, "Native fixture must exit normally");
