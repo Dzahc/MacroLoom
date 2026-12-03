@@ -27,6 +27,11 @@ name = "configure-placement-check"
 path = "src/bin/configure-placement-check.rs"
 required-features = ["native-checks"]
 
+[[bin]]
+name = "minimized-playback-check"
+path = "src/bin/minimized-playback-check.rs"
+required-features = ["native-checks"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

@@ -182,7 +182,7 @@ impl PresentationService {
         })
     }
     /// Returns an owned revisioned status snapshot without native or disk side effects.
-    fn snapshot(&self) -> Result<PresentationSnapshot, String> {
+    pub(crate) fn snapshot(&self) -> Result<PresentationSnapshot, String> {
         self.status
             .lock()
             .map(|state| state.clone())
@@ -196,15 +196,12 @@ impl PresentationService {
         current.status = status;
         Ok(current.clone())
     }
-    /// Publishes authoritative live session progress without performing native layout or activating the window.
-    pub(crate) fn publish_live(
+    /// Stores ordered live progress before external delivery, so native layout preconditions never depend on a UI consumer.
+    pub(crate) fn prepare_live(
         &self,
-        app: &AppHandle,
         status: PreviewStatus,
-    ) -> Result<(), String> {
-        let snapshot = self.publish(status)?;
-        app.emit_to(MAIN_WINDOW, PRESENTATION_EVENT, snapshot)
-            .map_err(|error| error.to_string())
+    ) -> Result<PresentationSnapshot, String> {
+        self.publish(status)
     }
 }
 

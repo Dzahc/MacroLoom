@@ -1,4 +1,6 @@
 //! Behavior tests through session commands and snapshots, substituting only desktop effects.
+#[path = "session_delivery_tests.rs"]
+mod delivery_tests;
 use crate::input::{EventKind, Held};
 use crate::session::{Phase, Platform, Session, Snapshot, ACTIVE_SESSION};
 use crate::session_control::ControlRequest;

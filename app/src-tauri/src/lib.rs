@@ -127,7 +127,14 @@ fn desktop_builder_with_library(
 #[cfg(feature = "native-checks")]
 mod configure_window_tests;
 #[cfg(feature = "native-checks")]
+mod minimized_playback_check;
+#[cfg(feature = "native-checks")]
 mod preview_window_tests;
+#[cfg(feature = "native-checks")]
+/// Runs a bounded minimize/restore reproduction with real hooks and an isolated saved macro.
+pub fn check_minimized_playback() {
+    minimized_playback_check::run();
+}
 #[cfg(feature = "native-checks")]
 /// Runs the isolated real-WebView check without session capture hooks; observes actual tagged keyboard delivery and closes its own windows.
 pub fn check_development_preview() {

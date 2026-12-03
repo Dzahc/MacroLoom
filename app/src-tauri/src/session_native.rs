@@ -3,12 +3,14 @@ use crate::app_mode::AppMode;
 use crate::configure::ConfigureService;
 use crate::input::{EventKind, Held};
 use crate::library_commands::LibraryService;
-use crate::presentation::{PresentationPhase, PresentationService, PreviewStatus};
+use crate::presentation::{
+    PresentationPhase, PresentationService, PresentationSnapshot, PreviewStatus, PRESENTATION_EVENT,
+};
 use crate::session::{
     Phase, Platform, Session, Snapshot, StartRequest, ACTIVE_SESSION, SESSION_EVENT,
     STATUS_INTERVAL,
 };
-use crate::session_publication::Publications;
+use crate::session_publication::{Delivery, Publications};
 use crate::shortcuts::Availability;
 use crate::window_view::ViewRequest;
 use crate::windows;
@@ -27,20 +29,24 @@ const DEVELOPMENT_ONLY: &str = "Temporary replay is available only in developmen
 const TEMPORARY_NAME: &str = "Temporary recording";
 const DELIVERY_FAILED: &str = "Session event delivery failed";
 const SUCCESS_EXIT: i32 = 0;
+type Publication = (Snapshot, PresentationSnapshot);
 
 /// Owned application handle bridges lifecycle effects; it never retains a raw borrowed window handle.
 pub struct NativePlatform {
     app: AppHandle,
     live_active: AtomicBool,
     publications: Publications,
+    delivery: Delivery<Publication>,
 }
 impl NativePlatform {
-    /// Binds the running Tauri application without starting any native input.
+    /// Binds the running Tauri application and starts bounded display delivery without starting native input.
     pub fn new(app: AppHandle) -> Self {
+        let delivery_app = app.clone();
         Self {
             app,
             live_active: AtomicBool::new(false),
             publications: Publications::default(),
+            delivery: Delivery::new(move |snapshot| publish_current(&delivery_app, snapshot)),
         }
     }
     /// Rejects starts during library discovery/deletion or when executable-relative storage is unavailable.
@@ -58,23 +64,27 @@ impl NativePlatform {
         }
         Ok(())
     }
-    /// Emits an already ordered live snapshot; old Idle snapshots cannot overwrite a newer active presentation.
-    fn publish_current(&self, snapshot: Snapshot) {
+    /// Stores native preconditions synchronously and queues a complete latest display state without external IPC.
+    fn enqueue_current(&self, snapshot: Snapshot) -> Result<(), String> {
         let status = presentation_status(&snapshot);
         let active = snapshot.phase != Phase::Idle;
         let was_active = self.live_active.swap(active, Ordering::AcqRel);
-        if active || was_active {
-            if let Err(error) = self
-                .app
-                .state::<PresentationService>()
-                .publish_live(&self.app, status)
-            {
-                eprintln!("{DELIVERY_FAILED}: {error}");
-            }
-        }
-        if let Err(error) = self.app.emit(SESSION_EVENT, snapshot) {
-            eprintln!("{DELIVERY_FAILED}: {error}");
-        }
+        let service = self.app.state::<PresentationService>();
+        let presentation = if active || was_active {
+            service.prepare_live(status)?
+        } else {
+            service.snapshot()?
+        };
+        self.delivery.send((snapshot, presentation))
+    }
+}
+/// Emits the complete prepared display state on a dedicated worker, holding no application locks.
+fn publish_current(app: &AppHandle, (snapshot, presentation): Publication) {
+    if let Err(error) = app.emit_to(MAIN, PRESENTATION_EVENT, presentation) {
+        eprintln!("{DELIVERY_FAILED}: {error}");
+    }
+    if let Err(error) = app.emit(SESSION_EVENT, snapshot) {
+        eprintln!("{DELIVERY_FAILED}: {error}");
     }
 }
 impl Platform for NativePlatform {
@@ -208,10 +218,11 @@ impl Platform for NativePlatform {
     }
     /// Publishes live compact status and revisioned session state without activating any window.
     fn publish(&self, snapshot: Snapshot) {
-        if let Err(error) = self
-            .publications
-            .send(snapshot, |snapshot| self.publish_current(snapshot))
-        {
+        if let Err(error) = self.publications.send(snapshot, |snapshot| {
+            if let Err(error) = self.enqueue_current(snapshot) {
+                eprintln!("{DELIVERY_FAILED}: {error}");
+            }
+        }) {
             eprintln!("{DELIVERY_FAILED}: {error}");
         }
     }
