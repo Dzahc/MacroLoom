@@ -71,6 +71,16 @@ independent ghost-pointer input.
 
 Recordings use physical screen coordinates. Keep the display layout, scaling,
 keyboard layout, and target window arrangement compatible with the recording.
+This describes the current runtime. Planned ML-62 playback will instead track
+required physical displays and positions within them, following their current
+desktop origins while ignoring unused-display changes without a warning. That
+feature is approved but not yet implemented. Existing scripts will support
+interactive monitor reassignment per script with an original-file backup.
+Required resolution, scale and landscape/portrait orientation must match;
+monitor placement may change. Missing/ambiguous required displays stop playback;
+an invalidated map still unverifiable at dispatch also stops with cleanup rather
+than using stale coordinates. See the [ML-62 design](specs/ML-62-playback-display-changes.md).
+
 An elevated target can reject input from an ordinary application. MacroLoom
 records typed input during an explicitly started recording and does not
 automatically exclude password fields. Keep sensitive input out of recordings.

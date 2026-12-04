@@ -87,6 +87,18 @@ on a clean Windows 11 x64 physical machine or VM. The guide covers writable
 extraction, WebView2 remediation, shared input, local storage/cache behavior,
 backups, and upgrading into a separate folder.
 
+## Planned display-aware playback (ML-62)
+
+Planned [ML-62 playback](docs/specs/ML-62-playback-display-changes.md) will bind
+mouse events to physical display identities and positions within those displays.
+It will translate to the current desktop layout and ignore unused-display changes
+without warning. Existing runtime code still checks the whole recorded display
+setup. The design is approved; runtime implementation is pending. Existing scripts
+will gain interactive per-script monitor reassignment with a preserved original
+copy. Required resolution, scale and landscape/portrait orientation must match;
+monitor placement may change. The docs describe planned behavior, not an
+available runtime feature.
+
 ## Global controls (ML-48)
 
 Current global controls are **F9 Record**, **F10 Play**, and **F8 Stop**. Select a
