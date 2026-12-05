@@ -23,6 +23,7 @@ const NO_OUTLINE = 'none';
 const ORIGIN = SAMPLE_MACROS[FIRST];
 const OTHER = SAMPLE_MACROS[NEXT];
 const EVENT = { doubleClick: 'dblclick', cancel: 'cancel' } as const;
+const ATTRIBUTE = { macroId: 'data-macro-id', label: 'aria-label' } as const;
 const SELECTOR = {
   shortcut: '[data-delete-id]',
   icon: '.macro-delete-shortcut',
@@ -33,6 +34,8 @@ const SELECTOR = {
   outside: '#outside',
   root: '#root',
   report: '#shortcut-result',
+  duration: '.macro-duration',
+  library: '.macro-library',
 } as const;
 const INITIAL: LibrarySnapshot = {
   macros: SAMPLE_MACROS,
@@ -124,7 +127,7 @@ async function failedDeletion(): Promise<void> {
   await settle();
   render({ deleting: null });
   check(
-    document.activeElement?.getAttribute('data-macro-id') === ORIGIN.id,
+    document.activeElement?.getAttribute(ATTRIBUTE.macroId) === ORIGIN.id,
     'Failure must preserve launching row focus',
   );
   check(
@@ -166,7 +169,7 @@ function visibility(): void {
   const row = element(SELECTOR.row);
   const before = JSON.stringify(row.getBoundingClientRect());
   const duration = JSON.stringify(
-    element('.macro-duration').getBoundingClientRect(),
+    element(SELECTOR.duration).getBoundingClientRect(),
   );
   check(
     getComputedStyle(element(SELECTOR.icon)).opacity === OPACITY.hidden,
@@ -183,7 +186,7 @@ function visibility(): void {
   );
   check(
     duration ===
-      JSON.stringify(element('.macro-duration').getBoundingClientRect()),
+      JSON.stringify(element(SELECTOR.duration).getBoundingClientRect()),
     'Reveal must preserve duration position',
   );
   element(SELECTOR.shortcut).focus();
@@ -224,7 +227,7 @@ async function successfulDeletion(
   const focused = document.activeElement as HTMLElement | null;
   check(
     expectedId === null
-      ? focused?.className === 'macro-library'
+      ? focused?.matches(SELECTOR.library) === true
       : focused?.dataset.macroId === expectedId,
     'Successful deletion must focus next, previous, or empty library',
   );
@@ -244,7 +247,7 @@ export async function run(): Promise<void> {
   render();
   visibility();
   check(
-    element(SELECTOR.shortcut).getAttribute('aria-label') === LABEL.delete,
+    element(SELECTOR.shortcut).getAttribute(ATTRIBUTE.label) === LABEL.delete,
     'Delete must have accessible name',
   );
   await open();
@@ -288,6 +291,17 @@ export async function run(): Promise<void> {
   await successfulDeletion([ORIGIN], null);
   await failedDeletion();
   await movedFocus();
+  render({ ...INITIAL, deleting: null });
+  await open();
+  element(SELECTOR.confirm).click();
+  await settle();
+  element(SELECTOR.row).blur();
+  await settle();
+  render({ macros: [OTHER], selectedId: null, deleting: null });
+  check(
+    document.activeElement === document.body,
+    'Completion must preserve intentional blur to blank space',
+  );
   root.unmount();
   element(SELECTOR.report).textContent = JSON.stringify({ failures });
 }

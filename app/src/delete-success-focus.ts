@@ -4,6 +4,7 @@ import { PHASE, type LibrarySnapshot } from './library-model';
 const ROW_SELECTOR = 'button[data-macro-id]';
 const LIBRARY_SELECTOR = '.macro-library';
 const FOCUS_EVENT = 'focusin';
+const FOCUS_OUT_EVENT = 'focusout';
 const BLUR_EVENT = 'blur';
 const NEIGHBOR_OFFSET = 1;
 type PendingFocus = {
@@ -57,15 +58,29 @@ export function useDeleteSuccessFocus(
         if (current?.armed && event.target !== current.row)
           pending.current = null;
       }
+      /** @param event Focus departing the origin. @returns Nothing; checks after React's commit because removal may emit blur before detachment. */
+      function left(event: FocusEvent): void {
+        const current = pending.current;
+        if (current?.armed && event.target === current.row)
+          queueMicrotask(
+            /** Relinquishes intentional blur only if the origin survived the commit and this attempt still owns recovery. */
+            () => {
+              if (pending.current === current && current.row?.isConnected)
+                pending.current = null;
+            },
+          );
+      }
       /** Relinquishes focus recovery when the user leaves the window. */
       function blurred(): void {
         pending.current = null;
       }
       document.addEventListener(FOCUS_EVENT, moved);
+      document.addEventListener(FOCUS_OUT_EVENT, left);
       window.addEventListener(BLUR_EVENT, blurred);
       /** Removes subscriptions and forgets any pending focus on owner teardown. */
       return () => {
         document.removeEventListener(FOCUS_EVENT, moved);
+        document.removeEventListener(FOCUS_OUT_EVENT, left);
         window.removeEventListener(BLUR_EVENT, blurred);
         pending.current = null;
       };
