@@ -95,7 +95,10 @@ recorded surface to its confirmed identity; it captures the confirmed current
 rotation because legacy files did not retain rotation metadata. Original copies
 are content-addressed under `macros/.originals/` and excluded from discovery.
 The dialog retains backend exclusion until its result is acknowledged, including
-failed writes and lost success replies; it never automatically starts playback.
+failed writes, transition-lock contention and lost success replies; it never
+automatically starts playback. Submission acquires transition ownership before
+transferring the modal reservation and marks mutation ownership in the same state
+transaction. Rejected submissions leave the dialog's reservation intact.
 
 Session maps resolve required identities once per observation and use a direct
 lookup at mouse dispatch. Native display/settings/DPI notifications invalidate

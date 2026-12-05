@@ -62,20 +62,15 @@ impl Session {
     ) -> Result<R, String> {
         self.confirmed_operation(Some(owner), true, operation)
     }
-    /// Transfers one confirmed owner into a worker mutation; reassignment retains its guard until the dialog acknowledges the result.
+    /// Transfers one confirmed owner under a single transition guard; early rejection leaves the dialog reservation untouched.
     fn confirmed_operation<R>(
         &self,
         owner: Option<&str>,
         retain_dialog: bool,
         operation: impl FnOnce() -> Result<R, String>,
     ) -> Result<R, String> {
-        let reservation = self.take_confirmation(owner)?;
         let _transition = self.transition.try_lock().map_err(|_| ACTIVE_SESSION)?;
-        let reservation = match reservation {
-            Some(reservation) => reservation,
-            None => self.platform.reserve()?,
-        };
-        self.begin_deletion()?;
+        let reservation = self.begin_confirmed_mutation(owner, &_transition)?;
         let result = operation();
         self.finish_confirmed_mutation(owner, retain_dialog, result.is_ok(), reservation)?;
         if let Err(error) = self.idle_shortcuts() {
@@ -103,17 +98,38 @@ impl Session {
         }
         Ok(())
     }
-    /// Marks mutation ownership before disk work, rejecting a Close that won the reservation race.
-    fn begin_deletion(&self) -> Result<(), String> {
+    /// Validates owner/lifecycle eligibility before transferring a reservation and marking disk work in the same state transaction.
+    /// The caller's transition guard prevents starts/refreshes from intervening; rejection retains any existing modal ownership.
+    fn begin_confirmed_mutation(
+        &self,
+        owner: Option<&str>,
+        _transition: &std::sync::MutexGuard<'_, ()>,
+    ) -> Result<Box<dyn Send>, String> {
         let mut state = self.lock()?;
-        if !start_available(&state) || state.rename_saving || state.deferred_start {
+        if !confirmed_mutation_available(&state, owner) {
             return Err(ACTIVE_SESSION.into());
         }
+        let reservation = match state.confirmation.take() {
+            Some(reservation) => reservation,
+            None => self.platform.reserve()?,
+        };
+        state.confirmation_owner = None;
         state.deleting = true;
         acknowledge_interruption(&mut state);
         state.can_record = false;
-        Ok(())
+        Ok(reservation)
     }
+}
+
+/// Returns whether this idle state and modal owner can begin a mutation, without transferring or releasing any reservation.
+fn confirmed_mutation_available(state: &State, owner: Option<&str>) -> bool {
+    state.phase == Phase::Idle
+        && !state.starting
+        && !state.close_requested
+        && !state.deleting
+        && !state.rename_saving
+        && !state.deferred_start
+        && state.confirmation_owner.as_deref() == owner
 }
 
 /// Invalidates unfinished Play and clears prior interruption feedback when a deliberate application operation is accepted.

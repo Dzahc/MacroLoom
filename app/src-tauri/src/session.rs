@@ -861,19 +861,6 @@ impl Session {
         }
         Ok(())
     }
-    /// Transfers confirmed-dialog operation ownership directly to deletion without permitting an intervening session start.
-    pub fn take_confirmation(&self, owner: Option<&str>) -> Result<Option<Box<dyn Send>>, String> {
-        let _transition = self.transition.lock().map_err(|_| STATE_ERROR)?;
-        let mut state = self.lock()?;
-        if state.phase != Phase::Idle || state.starting || state.close_requested {
-            return Err(ACTIVE_SESSION.into());
-        }
-        if state.confirmation_owner.as_deref() != owner {
-            return Err(ACTIVE_SESSION.into());
-        }
-        state.confirmation_owner = None;
-        Ok(state.confirmation.take())
-    }
     /// Prevents exit until active work stops and any unsaved recording receives an explicit discard decision.
     pub fn request_close(&self) -> Result<bool, String> {
         let mut state = self.lock()?;

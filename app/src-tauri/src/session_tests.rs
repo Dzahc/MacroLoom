@@ -1,4 +1,6 @@
 //! Behavior tests through session commands and snapshots, substituting only desktop effects.
+#[path = "session_confirmation_tests.rs"]
+mod confirmation_tests;
 #[path = "session_delivery_tests.rs"]
 mod delivery_tests;
 use crate::input::{EventKind, Held};
@@ -977,12 +979,12 @@ fn confirmed_deletion_handoff_keeps_operation_exclusion() {
     session
         .confirmation(CONFIRMATION_OWNER, true)
         .expect("Open confirmation");
-    let reservation = session
-        .take_confirmation(Some(CONFIRMATION_OWNER))
-        .expect("Transfer confirmation")
-        .expect("Existing token");
-    assert!(session.record().is_err());
-    drop(reservation);
+    session
+        .mutate_confirmed(Some(CONFIRMATION_OWNER), || {
+            assert!(session.record().is_err());
+            Ok(())
+        })
+        .expect("Confirmed mutation excludes recording");
     assert_eq!(
         session.record().expect("Record after disk work").phase,
         Phase::Recording

@@ -179,3 +179,26 @@ and legacy field collisions retain their metadata without overwrites.
 The automated and read-only native results are separate from the owner's playback
 observations above. Manual acceptance covers the reported scenarios, with the
 timing qualification retained. The remaining manual checks above are pending.
+
+### Assignment contention regression — December 5, 2026
+
+Review identified that assignment transferred its confirmation reservation before
+reacquiring the transition lock. A status refresh could win that gap, causing
+submission to fail and drop exclusion while the dialog stayed open. A concurrent
+session-command regression reproduced the exact symptom before the fix: a failed
+submission made starts available without acknowledgement.
+
+Submission now acquires the transition guard first, validates all owner/lifecycle
+preconditions before transferring the reservation, and marks mutation ownership
+under the same state lock. Busy submission leaves the original reservation intact
+and never invokes disk work. The standalone transfer method was removed; deletion
+handoff coverage now uses the complete confirmed-mutation command.
+
+Both new regression tests passed, including controlled transition contention and
+10,000 failed submissions racing real status refreshes. All 49 focused session
+tests passed. Final `npm.cmd --prefix app run verify` passed on December 5, 2026:
+formatting, TypeScript, ESLint, production build, rustfmt, Clippy, 132
+frontend/tooling tests, 193 Rust tests and 33 Python checks (358 tests total).
+Nine native/manual Rust tests remained ignored by the default suite. Complexity
+checked 2,415 functions across index/worktree snapshots with zero failures and no
+exceptions. The log is retained at `.quality-output/ml-62-contention-verify.log`.
