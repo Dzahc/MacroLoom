@@ -69,17 +69,20 @@ interfere. You cannot work independently elsewhere on the same desktop during
 playback, including on another monitor. MacroLoom does not provide background or
 independent ghost-pointer input.
 
-Recordings use physical screen coordinates. Keep the display layout, scaling,
-keyboard layout, and target window arrangement compatible with the recording.
-This describes the current runtime. Planned ML-62 playback will instead track
-required physical displays and positions within them, following their current
-desktop origins while ignoring unused-display changes without a warning. That
-feature is approved but not yet implemented. Existing scripts will support
-interactive monitor reassignment per script with an original-file backup.
-Required resolution, scale and landscape/portrait orientation must match;
-monitor placement may change. Missing/ambiguous required displays stop playback;
-an invalidated map still unverifiable at dispatch also stops with cleanup rather
-than using stale coordinates. See the [ML-62 design](specs/ML-62-playback-display-changes.md).
+Mouse events use physical pixels within identified monitors. Keep required
+resolution, scale, landscape/portrait orientation, keyboard layout and target
+controls compatible with the recording. Monitor placement and numbering may
+change, and unused screens may be turned off without a warning. Keyboard-only
+scripts have no display prerequisite. Missing/ambiguous required displays stop
+playback; an invalidated map still unverifiable at dispatch also stops with cleanup.
+
+Older mouse scripts need a one-time assignment per script: select the script,
+choose **Assign monitors**, explicitly choose each required monitor, then select
+**Save assignments**. The original bytes are retained under `macros/.originals/`
+before conversion. Cancel or a failed conversion preserves the original. These
+backup files are not loaded as duplicate library entries. Back up that subdirectory
+with the rest of `macros`; do not rename backups to active JSON files in the
+library. See the [ML-62 specification](specs/ML-62-playback-display-changes.md).
 
 An elevated target can reject input from an ordinary application. MacroLoom
 records typed input during an explicitly started recording and does not

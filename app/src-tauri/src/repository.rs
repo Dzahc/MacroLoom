@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
+pub mod display_assignment;
 pub mod property_save;
 pub mod recording_save;
 
@@ -38,6 +39,7 @@ static NEXT_PROBE: AtomicU64 = AtomicU64::new(0);
 #[serde(rename_all = "camelCase")]
 /// Small library snapshot; event arrays remain on disk until an action loads them.
 pub struct MacroSummary {
+    pub needs_monitor_assignment: bool,
     pub id: String,
     pub name: String,
     pub duration_ms: u64,
@@ -81,10 +83,12 @@ impl Entry {
     ) -> Result<Self, ValidationError> {
         let created_ms =
             macro_format::timestamp(&document.created_at, macro_format::fields::CREATED_AT)?;
+        let needs_monitor_assignment = display_assignment::required(&document);
         let mut playback = document.playback;
         // Extra property metadata is preserved in action documents, but never retained by the library cache.
         playback.extra.clear();
         let summary = MacroSummary {
+            needs_monitor_assignment,
             id: document.id,
             name: document.name,
             duration_ms: document.duration_ms,

@@ -51,6 +51,7 @@ pub fn environment() -> RecordingEnvironment {
     super::environment(
         TEST_LAYOUT.into(),
         vec![Display {
+            identity: None,
             x: TEST_DISPLAY_X,
             y: 0,
             width: TEST_WIDTH,

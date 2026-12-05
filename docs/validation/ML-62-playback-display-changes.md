@@ -1,6 +1,7 @@
 # ML-62 validation plan
 
-Status: playback runtime implementation and acceptance evidence are pending.
+Status: runtime implementation, automated verification and both review axes
+passed on December 4, 2026. Windows playback acceptance remains pending.
 A [completed identity experiment](ML-62-monitor-identity.md) records the method
 and owner observations; the disposable sample code was removed after testing.
 The owner confirmed stable IDs for monitors remaining on and for
@@ -12,6 +13,16 @@ policies, test seams and review base on December 4, 2026; the
 requirements.
 
 ## Deterministic evidence
+
+Focused checks passed during implementation for the saved-file/repository,
+recording, playback/session, confirmation-owner and rendered assignment seams.
+They cover local-reference validation, explicit multi-display conversion, metadata
+preservation, exact original copies, backup failure, locked-destination failure and
+retry, required-only matching/modes, per-event translation, cross-display drags,
+repeat refresh, query failure/recovery and keyboard-only independence. Final gate
+results are recorded below. Review regressions also cover stale overlapping
+observations, confirmed incompatibility taking precedence over transient failure,
+and schema-aware preservation of legacy extensions that conflict with new fields.
 
 - Record/save/read positioned events with display references and monitor-local
   pixels. Validate references, metadata, versions, bounds, timestamps and drags;
@@ -55,6 +66,14 @@ requirements.
 Use scratch applications and non-sensitive input. Do not interact with Google
 Play Games. Keep automated native checks separate from owner observations.
 
+Read-only native adapter evidence, December 4, 2026:
+`cargo test --manifest-path app/src-tauri/Cargo.toml --locked --offline --lib windows::native_monitor_identity_snapshot -- --ignored --nocapture`
+passed. It read the same three candidate IDs as the disposable diagnostic, two
+AW2726DM monitors at scale 1 and a 55R635 at scale 1.75, with signed physical
+origins and landscape rotation. The check enabled physical DPI awareness before
+observation and injected no input. This is not target-application playback
+acceptance; the owner power-cycle evidence is recorded separately above.
+
 1. Record on one display with two or three active. Switch each unused display
    off/on; verify continued input into the intended target application.
 2. Exercise the owner's configured display combinations. Move the used display
@@ -77,6 +96,25 @@ Play Games. Keep automated native checks separate from owner observations.
 
 ## Completion evidence
 
-On implementation completion, record deterministic commands/results, native
-evidence, owner observations, and `npm --prefix app run verify` with its result
-in ML-62 or its PR. This plan is not evidence that runtime behavior has passed.
+`npm.cmd --prefix app run verify` passed on December 4, 2026: formatting,
+TypeScript, ESLint, production frontend build, rustfmt, Clippy, 132 frontend/tooling
+tests, 191 Rust tests and 33 Python checks. Nine native/manual Rust checks were
+ignored by the default suite; the read-only identity check above passed separately.
+Complexity checked 2,406 functions across staged/worktree snapshots with zero
+failures and no exceptions. The verification log is retained locally at
+`.quality-output/ml-62-verify.log`.
+
+`cargo check --manifest-path app/src-tauri/Cargo.toml --locked --offline --features native-checks --all-targets`
+also passed, including the maintained native-check executables.
+
+Parallel code review used the owner-approved base
+`47c1dbc0a56f298f0fb07e9dbac257bcee01c5c9`. Standards review raised four findings
+and specification review raised two; all were fixed and cleared on recheck.
+Coordinate conversion remains in the Windows adapter, shared validation avoids
+duplicate geometry logic, diagnostics use shared constants, stale observations
+cannot regress newer maps, confirmed failures win over transient query errors,
+and legacy field collisions retain their metadata without overwrites.
+
+These are automated and read-only native results. The Windows target-application
+playback, configuration-transition/injection race and restart/cable/dock acceptance
+steps above remain pending; the identity experiment alone does not establish them.

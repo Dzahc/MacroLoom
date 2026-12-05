@@ -7,6 +7,49 @@ const SECOND_OFFSET: Duration = Duration::from_micros(1800);
 const EXPECTED_OFFSET_MS: u64 = 1;
 const TRAILING_DURATION: Duration = Duration::from_millis(30);
 const EXPECTED_EVENT_COUNT: usize = 2;
+const DISPLAY_ID: &str = "windows-monitor-path-v1:recording-test";
+const DISPLAY_NAME: &str = "Recording display";
+const LANDSCAPE: u32 = 1;
+const LOCAL_X: i32 = 10;
+const LOCAL_Y: i32 = 20;
+
+#[test]
+/// Saving observed desktop input records the physical identity and monitor-local pixels without shifting timing.
+fn recording_saves_monitor_local_pixels_and_reference() {
+    let mut metadata = environment();
+    metadata.coordinate_space = macro_format::MONITOR_COORDINATES.into();
+    metadata.displays[0].identity = Some(macro_format::DisplayIdentity {
+        id: DISPLAY_ID.into(),
+        name: DISPLAY_NAME.into(),
+        orientation: LANDSCAPE,
+        extra: Default::default(),
+    });
+    let mut capture = Capture::default();
+    capture.append(
+        FIRST_OFFSET,
+        EventKind::Mouse {
+            button: MouseButton::Left,
+            down: true,
+            x: metadata.displays[0].x + LOCAL_X,
+            y: LOCAL_Y,
+        },
+    );
+    capture.finish(TRAILING_DURATION, (0, 0));
+    let mut recording = Recording::new(metadata).unwrap();
+    recording.freeze(&capture).expect("Recording must freeze");
+    assert_eq!(
+        recording.document.schema_version,
+        macro_format::MONITOR_SCHEMA_VERSION
+    );
+    let bytes = serde_json::to_vec(&recording.document).unwrap();
+    let saved = macro_format::decode(&bytes).unwrap();
+    assert_eq!(saved.events[0].display.as_deref(), Some(DISPLAY_ID));
+    let EventData::MouseDown { x, y, .. } = saved.events[0].data else {
+        panic!("Expected the recorded mouse press");
+    };
+    assert_eq!((x, y), (LOCAL_X, LOCAL_Y));
+    assert_eq!(saved.events[0].at_ms, EXPECTED_OFFSET_MS);
+}
 
 #[test]
 /// File-size exhaustion and event-count exhaustion both reject the next event without consuming budget.
@@ -30,7 +73,7 @@ fn quantized_offsets_preserve_observed_order_and_duration() {
         (test_support::TEST_X, test_support::TEST_Y),
     );
     let mut recording = Recording::new(environment()).expect("Metadata");
-    recording.freeze(&capture);
+    recording.freeze(&capture).expect("Recording must freeze");
     let bytes = serde_json::to_vec(&recording.document).expect("Serialize");
     let document = macro_format::decode(&bytes).expect("Valid boundary stream");
     assert_eq!(document.events.len(), EXPECTED_EVENT_COUNT);

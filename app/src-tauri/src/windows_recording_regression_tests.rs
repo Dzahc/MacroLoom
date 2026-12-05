@@ -212,7 +212,7 @@ fn regression_initially_held_modifier_keeps_its_real_release() {
     }
     capture.finish(TYPING_OFFSET, (test_support::TEST_X, test_support::TEST_Y));
     let mut recording = Recording::new(test_support::environment()).expect("Recording metadata");
-    recording.freeze(&capture);
+    recording.freeze(&capture).expect("Recording must freeze");
     assert_eq!(
         recording.document.events.len(),
         EXPECTED_EVENTS,

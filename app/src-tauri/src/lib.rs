@@ -4,10 +4,13 @@ mod configure;
 mod configure_model;
 mod configure_placement;
 mod configure_recovery;
+mod display_binding;
 mod input;
 mod library_commands;
 pub mod macro_format;
+mod monitor_commands;
 mod playback;
+mod playback_displays;
 mod presentation;
 mod recording;
 mod rename;
@@ -108,6 +111,8 @@ fn desktop_builder_with_library(
             library_commands::load_library,
             library_commands::macro_snapshot,
             library_commands::delete_macro,
+            monitor_commands::monitor_assignment,
+            monitor_commands::assign_monitors,
             rename::rename_macro,
             rename::rename_status,
             configure::open_configure,

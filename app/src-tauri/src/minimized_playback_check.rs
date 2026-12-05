@@ -196,6 +196,7 @@ fn key_event(down: bool) -> crate::macro_format::RecordedEvent {
         }
     };
     RecordedEvent {
+        display: None,
         at_ms: INITIAL_WAIT_MS,
         data,
         extra: Default::default(),
@@ -283,7 +284,9 @@ fn save_scenario(
     point: (i32, i32),
 ) -> Result<String, String> {
     let mut recording = crate::recording::Recording::new(crate::windows::recording_environment()?)?;
-    recording.freeze(&scenario.capture(point));
+    recording
+        .freeze(&scenario.capture(point))
+        .expect("Recording must freeze");
     if matches!(scenario, Scenario::Interval) {
         recording.document.playback.repeat_mode = crate::macro_format::RepeatMode::Indefinite;
         recording.document.playback.interval_ms = INITIAL_WAIT_MS;
@@ -405,7 +408,7 @@ fn finite_completion(
     let mut capture = Scenario::Interval.capture(target.point()?);
     capture.duration = FINITE_DURATION;
     let mut recording = crate::recording::Recording::new(crate::windows::recording_environment()?)?;
-    recording.freeze(&capture);
+    recording.freeze(&capture).expect("Recording must freeze");
     recording.document.playback.repeat_mode = crate::macro_format::RepeatMode::Fixed;
     recording.document.playback.total_runs = FINITE_RUNS;
     recording.document.playback.speed = FINITE_SPEED;

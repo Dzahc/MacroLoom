@@ -87,17 +87,21 @@ on a clean Windows 11 x64 physical machine or VM. The guide covers writable
 extraction, WebView2 remediation, shared input, local storage/cache behavior,
 backups, and upgrading into a separate folder.
 
-## Planned display-aware playback (ML-62)
+## Display-aware playback (ML-62)
 
-Planned [ML-62 playback](docs/specs/ML-62-playback-display-changes.md) will bind
-mouse events to physical display identities and positions within those displays.
-It will translate to the current desktop layout and ignore unused-display changes
-without warning. Existing runtime code still checks the whole recorded display
-setup. The design is approved; runtime implementation is pending. Existing scripts
-will gain interactive per-script monitor reassignment with a preserved original
-copy. Required resolution, scale and landscape/portrait orientation must match;
-monitor placement may change. The docs describe planned behavior, not an
-available runtime feature.
+[ML-62 playback](docs/specs/ML-62-playback-display-changes.md) binds mouse events
+to physical display identities and positions within those displays. Required
+monitors may move or be renumbered; changes to unused monitors do not warn or stop
+playback. Required resolution, scale and landscape/portrait orientation must match.
+Keyboard-only macros have no display prerequisite.
+
+For an older script, select **Assign monitors** in the library and explicitly
+choose the current monitor for each recorded display. **Save assignments** keeps
+an exact original copy under `macros/.originals/`, then atomically converts the
+script. Cancel leaves the original unchanged. After saving, start playback as
+usual. Missing/ambiguous required monitors and unverifiable targets stop playback
+with input cleanup. Keep target controls at their recorded positions within the
+monitor; MacroLoom does not move application windows.
 
 ## Global controls (ML-48)
 

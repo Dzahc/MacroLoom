@@ -8,7 +8,6 @@ use crate::presentation::{
 };
 use crate::session::{
     Phase, Platform, Session, Snapshot, StartRequest, ACTIVE_SESSION, SESSION_EVENT,
-    STATUS_INTERVAL,
 };
 use crate::session_publication::{Delivery, Publications};
 use crate::shortcuts::Availability;
@@ -101,7 +100,11 @@ impl Platform for NativePlatform {
     /// Loads only a trusted selected ID; repository validation and fingerprint checks precede input startup.
     fn playback(&self, id: &str) -> Result<crate::macro_format::MacroDocument, String> {
         AppMode::current().require_library()?;
-        self.app.state::<LibraryService>().repository()?.read(id)
+        let document = self.app.state::<LibraryService>().repository()?.read(id)?;
+        if crate::repository::display_assignment::required(&document) {
+            return Err(crate::repository::display_assignment::ASSIGNMENT_REQUIRED.into());
+        }
+        Ok(document)
     }
     /// Rejects all physically held keys/buttons, including control-origin gestures, without modifying input.
     fn playback_ready(&self) -> Result<(), String> {
@@ -112,11 +115,18 @@ impl Platform for NativePlatform {
         &self,
         expected: &crate::macro_format::RecordingEnvironment,
     ) -> Result<(), String> {
-        let actual = windows::recording_environment()?;
-        if !windows::hooks_running() || !crate::playback::compatible(expected, &actual) {
+        if !windows::hooks_running() || windows::keyboard_layout()? != expected.keyboard_layout {
             return Err(crate::playback::ENVIRONMENT_CHANGED.into());
         }
         Ok(())
+    }
+    /// Observes physical monitor identities/settings on the session/status workers, never on native input callbacks.
+    fn playback_displays(&self) -> Result<Vec<crate::macro_format::Display>, String> {
+        windows::playback_displays()
+    }
+    /// Exposes a cheap invalidation epoch for dispatch-time freshness checks.
+    fn display_revision(&self) -> u64 {
+        windows::display_revision()
     }
     /// Checks actual storage before capture and creates a stable recording identity; the explicit prototype stays temporary.
     fn recording(&self) -> Result<Option<crate::recording::Recording>, String> {
@@ -276,6 +286,7 @@ fn playback_name(snapshot: &Snapshot) -> Option<String> {
 /// Publishes bounded progress and reconciles idle reservations away from UI/input event loops.
 pub fn start_status(session: Arc<Session>, app: AppHandle) {
     std::thread::spawn(move || loop {
+        let display_revision = windows::display_revision();
         match session.finish_exit() {
             Ok(true) => {
                 app.exit(SUCCESS_EXIT);
@@ -287,7 +298,7 @@ pub fn start_status(session: Arc<Session>, app: AppHandle) {
         if let Err(error) = session.refresh() {
             session.report(error);
         }
-        std::thread::sleep(STATUS_INTERVAL);
+        windows::wait_display_refresh(display_revision, session.display_refresh_interval());
     });
 }
 

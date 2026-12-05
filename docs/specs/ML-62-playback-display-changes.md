@@ -3,8 +3,9 @@
 Source: [ML-62](https://github.com/Dzahc/MacroLoom/issues/62).
 Design revised with the owner: December 4, 2026.
 Status: targeting, reassignment, failure policies, test seams and review base
-approved by the owner on December 4, 2026; ready for implementation.
-Runtime implementation and Windows acceptance are pending.
+approved by the owner on December 4, 2026. Runtime implementation is complete;
+automated verification and both review axes passed. Windows playback acceptance
+and restart/cable/dock stability remain pending in the validation record.
 
 ## Agreed behavior
 
@@ -68,6 +69,38 @@ matched display. Read the actual current desktop arrangement rather than relying
 on Windows restoring a particular saved arrangement after restart.
 
 ## Approved reassignment and compatibility policies
+
+### Implemented format and observation
+
+New recordings use schema version 2 and coordinate space
+`monitor_local_physical_pixels`. Each positioned event has `display` plus local
+`x`/`y`. Each referenced recording display has `identity: { id, name, orientation }`;
+orientation uses Win32 rotation values 1–4, including flipped orientations.
+Schema version 1 retains its absolute-coordinate meaning. Legacy keyboard-only
+scripts can play directly without assignment or display observation.
+
+New monitor fields are decoded only under their schema's meaning. Version-one
+extensions named `display` or `identity` remain unrelated metadata when reading
+or editing legacy files. Conversion retains collisions under `legacy_display`
+or `legacy_identity`, adding `_2`, `_3`, etc. when those keys already exist;
+no existing extension value is overwritten. The exact original bytes are also
+retained in the backup.
+
+The full library shows **Assign monitors** for a selected legacy mouse script.
+Choices start unassigned, include current placement to distinguish same-model
+monitors, and require compatible resolution/scale. Conversion binds every required
+recorded surface to its confirmed identity; it captures the confirmed current
+rotation because legacy files did not retain rotation metadata. Original copies
+are content-addressed under `macros/.originals/` and excluded from discovery.
+The dialog retains backend exclusion until its result is acknowledged, including
+failed writes and lost success replies; it never automatically starts playback.
+
+Session maps resolve required identities once per observation and use a direct
+lookup at mouse dispatch. Native display/settings/DPI notifications invalidate
+the epoch and wake the status worker. Periodic observation runs at 100 ms, with
+10 ms background retries for unverifiable required observations. Queries that
+straddle an invalidation are rejected. Dispatch checks freshness again before
+injection; the documented final observation/injection race still applies.
 
 ### Interactive reassignment for existing recordings
 

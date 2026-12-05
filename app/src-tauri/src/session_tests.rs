@@ -24,6 +24,27 @@ const STARTUP_RECORD_STOP_CONTROLS: [ControlRequest; 2] =
     [ControlRequest::Record, ControlRequest::Stop];
 
 #[test]
+/// Reassignment retains its modal exclusion through failure or an unacknowledged success, preventing global starts behind the dialog.
+fn monitor_assignment_retains_confirmation_until_acknowledged() {
+    for succeeds in [false, true] {
+        let session = Session::new(Arc::new(Desktop::default()));
+        session.confirmation(CONFIRMATION_OWNER, true).unwrap();
+        let result = session.assign_confirmed(CONFIRMATION_OWNER, || {
+            if succeeds {
+                Ok(())
+            } else {
+                Err(REJECTED.into())
+            }
+        });
+        assert_eq!(result.is_ok(), succeeds);
+        assert!(session.start_request().unwrap().is_none());
+        assert!(!session.snapshot().unwrap().can_record);
+        session.confirmation(CONFIRMATION_OWNER, false).unwrap();
+        assert!(session.snapshot().unwrap().can_record);
+    }
+}
+
+#[test]
 /// Idle snapshots leave shortcut instructions to the presentation's dedicated hint line.
 fn idle_message_does_not_repeat_shortcut_instructions() {
     let session = Session::new(Arc::new(Desktop::default()));
@@ -41,7 +62,7 @@ fn close_during_deletion_waits_and_failure_cancels_exit() {
         session
             .confirmation(CONFIRMATION_OWNER, true)
             .expect("Confirm deletion");
-        let result = session.delete(Some(CONFIRMATION_OWNER), || {
+        let result = session.mutate_confirmed(Some(CONFIRMATION_OWNER), || {
             assert!(session.request_close().expect("Defer Close"));
             assert!(session
                 .start_request()
@@ -449,7 +470,7 @@ fn accepted_close_fences_editor_submissions() {
 fn committed_deletion_survives_shortcut_refresh_failure() {
     let desktop = Arc::new(Desktop::default());
     let session = Session::new(desktop.clone());
-    let result = session.delete(None, || {
+    let result = session.mutate_confirmed(None, || {
         desktop.shortcut_failure.store(true, Ordering::Release);
         Ok(())
     });

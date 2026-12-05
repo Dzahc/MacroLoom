@@ -17,7 +17,7 @@ fn recording() -> Recording {
     capture.finish(TEST_DURATION, (test_support::TEST_X, test_support::TEST_Y));
     let mut recording = Recording::new(test_support::environment()).expect("Fixture metadata");
     recording.document.name = TEST_NAME.into();
-    recording.freeze(&capture);
+    recording.freeze(&capture).expect("Recording must freeze");
     recording
 }
 #[test]

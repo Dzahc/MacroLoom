@@ -71,6 +71,7 @@ export const TIME = {
 } as const;
 
 export type MacroSummary = Readonly<{
+  needsMonitorAssignment?: boolean;
   id: string;
   name: string;
   durationMs: number;

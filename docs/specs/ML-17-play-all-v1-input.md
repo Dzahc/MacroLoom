@@ -30,7 +30,7 @@ changes do not interrupt playback or warn. ML-62 requires matching resolution,
 scale and landscape/portrait orientation on required displays, explicit per-script
 legacy assignment with an original backup, and failure/cleanup when a required
 identity is missing/ambiguous or its invalidated map is unverifiable at dispatch.
-Those policies are approved; runtime implementation is pending. System sleep still
+Those policies are implemented through ML-62. System sleep still
 cancels the run; never replay overdue input on resume. Environment extension
 metadata does not affect comparison. Target-window discovery/remapping remains
 deferred; monitor-local translation is included through ML-62. The completed

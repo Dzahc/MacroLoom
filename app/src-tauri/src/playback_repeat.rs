@@ -52,7 +52,7 @@ impl RepeatPlan {
 /// Scheduler effects observed at the native input/status boundary; interval deadlines use session-relative time.
 pub enum Step<'a> {
     Run(u64),
-    Event(&'a EventKind),
+    Event(usize, &'a EventKind),
     Finish,
     Interval(Duration),
 }
@@ -90,8 +90,11 @@ pub fn repeat(
             session: clock,
             start: clock.now(),
         };
+        let mut index = 0;
         run(capture, &run_clock, cancel, |event| {
-            effect(Step::Event(event))
+            let result = effect(Step::Event(index, event));
+            index += 1;
+            result
         })?;
         if cancel.load(Ordering::Acquire) {
             return Ok(());

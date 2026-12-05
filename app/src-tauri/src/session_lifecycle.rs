@@ -45,11 +45,28 @@ impl Session {
             generation: self.lock()?.generation,
         })
     }
-    /// Executes confirmed deletion under session/operation exclusion; Close waits for its result and failure cancels exit.
+    /// Executes a confirmed file mutation under session/operation exclusion; Close waits for its result and failure cancels exit.
     /// The supplied disk operation runs on its caller's worker without holding session state.
-    pub fn delete<R>(
+    pub fn mutate_confirmed<R>(
         &self,
         owner: Option<&str>,
+        operation: impl FnOnce() -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.confirmed_operation(owner, false, operation)
+    }
+    /// Keeps reassignment's modal owner until explicit acknowledgement, including when a successful commit reply is lost.
+    pub fn assign_confirmed<R>(
+        &self,
+        owner: &str,
+        operation: impl FnOnce() -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.confirmed_operation(Some(owner), true, operation)
+    }
+    /// Transfers one confirmed owner into a worker mutation; reassignment retains its guard until the dialog acknowledges the result.
+    fn confirmed_operation<R>(
+        &self,
+        owner: Option<&str>,
+        retain_dialog: bool,
         operation: impl FnOnce() -> Result<R, String>,
     ) -> Result<R, String> {
         let reservation = self.take_confirmation(owner)?;
@@ -60,19 +77,31 @@ impl Session {
         };
         self.begin_deletion()?;
         let result = operation();
-        {
-            let mut state = self.lock()?;
-            state.deleting = false;
-            if result.is_err() {
-                state.close_requested = false;
-            }
-        }
-        drop(reservation);
+        self.finish_confirmed_mutation(owner, retain_dialog, result.is_ok(), reservation)?;
         if let Err(error) = self.idle_shortcuts() {
             self.report(error);
         }
         self.publish()?;
         result
+    }
+    /// Retires mutation ownership; assignment retains its reservation until acknowledgement unless a successful main Close already owns exit.
+    fn finish_confirmed_mutation(
+        &self,
+        owner: Option<&str>,
+        retain_dialog: bool,
+        success: bool,
+        reservation: Box<dyn Send>,
+    ) -> Result<(), String> {
+        let mut state = self.lock()?;
+        state.deleting = false;
+        if !success {
+            state.close_requested = false;
+        }
+        if retain_dialog && !state.close_requested {
+            state.confirmation = Some(reservation);
+            state.confirmation_owner = owner.map(str::to_owned);
+        }
+        Ok(())
     }
     /// Marks mutation ownership before disk work, rejecting a Close that won the reservation race.
     fn begin_deletion(&self) -> Result<(), String> {

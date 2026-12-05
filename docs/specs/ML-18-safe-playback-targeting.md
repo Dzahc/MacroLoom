@@ -10,8 +10,8 @@ changes and successfully matched origin/number changes neither interrupt playbac
 nor warn. Required resolution/scale/landscape-portrait orientation must match;
 missing/ambiguous required displays and invalidated maps still unverifiable at
 dispatch fail with cleanup. Existing recordings use interactive per-script
-assignment with a preserved original copy. Those policies are approved;
-implementation is pending.
+assignment with a preserved original copy. Those policies are implemented through
+ML-62; see its separate validation evidence.
 Keyboard-layout, platform and coordinate-space checks remain mandatory. The
 completed ML-18 validation record remains historical.
 

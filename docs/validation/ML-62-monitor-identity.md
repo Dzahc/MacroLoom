@@ -2,7 +2,8 @@
 
 A disposable, read-only diagnostic tested the candidate identity on December 4, 2026. The owner requested removal of the sample code after the experiment; this
 document retains its method, findings and limits. Production playback integration
-and acceptance remain pending.
+is implemented; Windows playback acceptance remains pending in the
+[ML-62 validation plan](ML-62-playback-display-changes.md).
 
 ## Method
 

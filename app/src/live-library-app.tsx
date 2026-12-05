@@ -22,6 +22,7 @@ import {
 } from './macro-contract';
 import {
   ACTION,
+  selectedMacro,
   reconcileSelection,
   type LibraryAction,
   type SelectionChange,
@@ -40,6 +41,9 @@ import { useNativeSession } from './native-session';
 import { SessionControls } from './session-controls';
 import { SESSION_COMMAND } from './session-contract';
 import { useNativeRename } from './native-rename';
+import { useMonitorAssignment } from './native-monitor-assignment';
+import { MonitorAssignmentPrompt } from './monitor-assignment-dialog';
+import { canAssignMonitors } from './monitor-assignment-contract';
 import {
   ConfigureRecoveryControls,
   useConfigureRecovery,
@@ -106,7 +110,12 @@ export function LiveLibraryApp({
       windowController.report(`${CONFIGURE_TEXT.uncertain} ${String(reason)}`),
     recovery.controller.dismissed,
   );
-  const configureBusy = configure.busy || recovery.snapshot.occupied;
+  const assignment = useMonitorAssignment(
+    /** @param receipt Saved monitor mappings. @returns Nothing; applies the committed library and outcome feedback. */
+    (receipt) => controller.reassigned(receipt),
+  );
+  const configureBusy =
+    configure.busy || recovery.snapshot.occupied || assignment.busy;
   const desiredCompact = isCompactPhase(session.phase);
   const presentation = {
     ...presentedLibrary(snapshot, session, view),
@@ -251,10 +260,27 @@ export function LiveLibraryApp({
           onDeleteCancelled={cancelDelete}
           onDeleteDisposed={cancelDelete}
           sessionControls={
-            <SessionControls
-              snapshot={nativeSession.snapshot}
-              controller={nativeSession.controller}
-            />
+            <>
+              <MonitorAssignmentPrompt
+                macro={selectedMacro(presentation)}
+                compact={compact}
+                available={canAssignMonitors(presentation, configureBusy)}
+                onOpen={
+                  /** @param id Selected legacy script. @returns Nothing; the hook owns native errors and dialog exclusion. */ (
+                    id,
+                  ) => {
+                    void assignment.open(id);
+                  }
+                }
+              />
+              {!compact && assignment.error && (
+                <p role="alert">{assignment.error}</p>
+              )}
+              <SessionControls
+                snapshot={nativeSession.snapshot}
+                controller={nativeSession.controller}
+              />
+            </>
           }
           onLayout={layout}
           notifications={
@@ -268,6 +294,7 @@ export function LiveLibraryApp({
             </>
           }
         />
+        {assignment.dialog}
       </div>
     </div>
   );

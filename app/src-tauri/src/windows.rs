@@ -10,6 +10,7 @@ use crate::shortcuts::{
 };
 use crate::window_view::{ContentSize, Position, WindowAdapter};
 use crate::{EventKind, Held, MouseButton};
+use sha2::Digest;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::mem::size_of;
@@ -21,6 +22,12 @@ use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{mpsc, LazyLock, Mutex};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use windows_sys::Win32::Devices::Display::{
+    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_SOURCE_MODE, DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+};
 use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -68,6 +75,40 @@ static PENDING_CONTROLS: LazyLock<Mutex<VecDeque<QueuedControl>>> =
     LazyLock::new(|| Mutex::new(VecDeque::new()));
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+static DISPLAY_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DISPLAY_WAKE: LazyLock<(Mutex<()>, std::sync::Condvar)> =
+    LazyLock::new(|| (Mutex::new(()), std::sync::Condvar::new()));
+const DISPLAY_QUERY_ATTEMPTS: usize = 5;
+const MAX_DISPLAY_BUFFER: u32 = 4096;
+const UNKNOWN_MONITOR_NAME: &str = "Monitor";
+
+#[cfg(test)]
+#[test]
+#[ignore = "Requires an interactive Windows desktop; reads monitor identities without changing settings or injecting input"]
+/// Reads the actual Windows display adapter and verifies the identity/geometry boundary on the owner's hardware.
+fn native_monitor_identity_snapshot() {
+    enable_physical_dpi();
+    let displays = playback_displays().expect("Native monitor snapshot");
+    assert!(!displays.is_empty());
+    let mut identities = std::collections::HashSet::new();
+    for display in &displays {
+        let identity = display.identity.as_ref().expect("Identified monitor");
+        assert!(identities.insert(&identity.id));
+        assert!(display.scale_factor > 0.0);
+        assert!(crate::display_binding::ORIENTATIONS.contains(&identity.orientation));
+        println!(
+            "{} {} origin=({}, {}) {}x{} scale={} rotation={}",
+            identity.name,
+            identity.id,
+            display.x,
+            display.y,
+            display.width,
+            display.height,
+            display.scale_factor,
+            identity.orientation
+        );
+    }
+}
 static RESERVED: LazyLock<Mutex<Availability>> =
     LazyLock::new(|| Mutex::new(Availability::default()));
 static SEQUENCES: LazyLock<Mutex<KeySequences>> =
@@ -394,62 +435,247 @@ pub fn commit_new_recording(source: &Path, destination: &Path) -> std::io::Resul
     Ok(())
 }
 
-/// Reads the foreground application's layout and every physical monitor; failures prevent misleading recording metadata.
-pub fn recording_environment() -> Result<crate::macro_format::RecordingEnvironment, String> {
+const PHYSICAL_COORDINATE_RANGE: &str = "Mouse target exceeds the signed physical coordinate range";
+
+/// Converts desktop pixels into one monitor's local pixels with checked signed arithmetic; no native state is read or changed.
+pub(crate) fn monitor_local_position(
+    display: &crate::macro_format::Display,
+    x: i32,
+    y: i32,
+) -> Result<(i32, i32), String> {
+    Ok((
+        x.checked_sub(display.x).ok_or(PHYSICAL_COORDINATE_RANGE)?,
+        y.checked_sub(display.y).ok_or(PHYSICAL_COORDINATE_RANGE)?,
+    ))
+}
+
+/// Adds a current signed origin to local mouse pixels without scaling, clamping, or altering key events.
+pub(crate) fn translate_monitor_event(
+    kind: &EventKind,
+    display: &crate::macro_format::Display,
+) -> Result<EventKind, String> {
+    let mut translated = kind.clone();
+    match &mut translated {
+        EventKind::Key { .. } => {}
+        EventKind::Mouse { x, y, .. }
+        | EventKind::Move { x, y }
+        | EventKind::Wheel { x, y, .. } => {
+            *x = display.x.checked_add(*x).ok_or(PHYSICAL_COORDINATE_RANGE)?;
+            *y = display.y.checked_add(*y).ok_or(PHYSICAL_COORDINATE_RANGE)?;
+        }
+    }
+    Ok(translated)
+}
+
+/// Reads foreground keyboard layout without enumerating displays; keyboard-only playback has no display prerequisite.
+pub fn keyboard_layout() -> Result<String, String> {
     // SAFETY: getters accept OS-owned HWND and a null optional process output; no handles are retained.
     let thread = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), null_mut()) };
     let layout = unsafe { GetKeyboardLayout(thread) };
     if layout.is_null() {
         return Err(ENVIRONMENT_UNAVAILABLE.into());
     }
-    let mut displays: Vec<crate::macro_format::Display> = Vec::new();
-    // SAFETY: callback borrows this Vec exclusively for synchronous enumeration and never retains its pointer.
-    if unsafe {
-        EnumDisplayMonitors(
-            null_mut(),
-            std::ptr::null(),
-            Some(recording_monitor),
-            &mut displays as *mut _ as LPARAM,
-        )
-    } == 0
+    Ok(format!("{:08X}", layout as usize & KEYBOARD_LAYOUT_MASK))
+}
+
+/// Captures identity-aware recording metadata; unreadable identities/settings refuse capture rather than guessing.
+pub fn recording_environment() -> Result<crate::macro_format::RecordingEnvironment, String> {
+    let layout = keyboard_layout()?;
+    let displays = playback_displays()?;
+    if displays.is_empty()
+        || displays
+            .iter()
+            .any(|display| display.identity.is_none() || display.scale_factor <= 0.0)
     {
         return Err(ENVIRONMENT_UNAVAILABLE.into());
     }
-    displays.sort_by_key(|display| (display.x, display.y, display.width, display.height));
-    if displays.is_empty() {
-        return Err(ENVIRONMENT_UNAVAILABLE.into());
-    }
-    Ok(crate::recording::environment(
-        format!("{:08X}", layout as usize & KEYBOARD_LAYOUT_MASK),
-        displays,
-    ))
+    let mut environment = crate::recording::environment(layout, displays);
+    environment.coordinate_space = crate::macro_format::MONITOR_COORDINATES.into();
+    Ok(environment)
 }
 
-/// Copies one enumerated physical monitor and its effective scale into the caller-owned synchronous output.
-unsafe extern "system" fn recording_monitor(
-    monitor: HMONITOR,
-    _: HDC,
-    bounds: *mut RECT,
-    output: LPARAM,
-) -> i32 {
-    let mut dpi_x = BASE_DPI;
-    let mut dpi_y = BASE_DPI;
-    // SAFETY: monitor and bounds are supplied by EnumDisplayMonitors; DPI outputs are initialized writable locals.
-    if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) } < 0 {
-        return 0;
+/// Reads active CCD paths in physical pixels, retaining unknown per-display metadata for required-only failure handling.
+pub fn playback_displays() -> Result<Vec<crate::macro_format::Display>, String> {
+    let (paths, modes) = display_paths()?;
+    let mut displays = paths
+        .iter()
+        .map(|path| path_display(path, &modes))
+        .collect::<Result<Vec<_>, _>>()?;
+    displays.sort_by_key(|display| (display.x, display.y, display.width, display.height));
+    Ok(displays)
+}
+
+/// Gets bounded, owned CCD buffers and retries only the documented buffer-resizing race.
+fn display_paths() -> Result<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>), String> {
+    for _ in 0..DISPLAY_QUERY_ATTEMPTS {
+        let (mut path_count, mut mode_count) = (0, 0);
+        // SAFETY: counts are initialized writable locals; only active paths are requested.
+        let result = unsafe {
+            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+        };
+        check_display_result(result as i32)?;
+        if path_count > MAX_DISPLAY_BUFFER || mode_count > MAX_DISPLAY_BUFFER {
+            return Err(ENVIRONMENT_UNAVAILABLE.into());
+        }
+        let mut paths: Vec<_> =
+            std::iter::repeat_n(DISPLAYCONFIG_PATH_INFO::default(), path_count as usize).collect();
+        let mut modes: Vec<_> =
+            std::iter::repeat_n(DISPLAYCONFIG_MODE_INFO::default(), mode_count as usize).collect();
+        // SAFETY: arrays own their initialized capacities until the synchronous call returns; topology output must be null for active queries.
+        let result = unsafe {
+            QueryDisplayConfig(
+                QDC_ONLY_ACTIVE_PATHS,
+                &mut path_count,
+                paths.as_mut_ptr(),
+                &mut mode_count,
+                modes.as_mut_ptr(),
+                null_mut(),
+            )
+        };
+        if result == windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER {
+            continue;
+        }
+        check_display_result(result as i32)?;
+        paths.truncate(path_count as usize);
+        modes.truncate(mode_count as usize);
+        return Ok((paths, modes));
     }
-    // SAFETY: enumeration caller passes a uniquely borrowed live Vec; bounds is valid only for this callback.
-    let displays = unsafe { &mut *(output as *mut Vec<crate::macro_format::Display>) };
-    let rect = unsafe { &*bounds };
-    displays.push(crate::macro_format::Display {
-        x: rect.left,
-        y: rect.top,
-        width: (rect.right - rect.left) as u32,
-        height: (rect.bottom - rect.top) as u32,
-        scale_factor: f64::from(dpi_x) / f64::from(BASE_DPI),
+    Err(ENVIRONMENT_UNAVAILABLE.into())
+}
+
+/// Converts a native error into observation failure, never an empty desktop or a cached successful query.
+fn check_display_result(result: i32) -> Result<(), String> {
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "{ENVIRONMENT_UNAVAILABLE}: {}",
+            std::io::Error::from_raw_os_error(result)
+        ))
+    }
+}
+
+/// Reads a path's validated source union and its target identity; absent names are explicitly unknown, not substituted.
+fn path_display(
+    path: &DISPLAYCONFIG_PATH_INFO,
+    modes: &[DISPLAYCONFIG_MODE_INFO],
+) -> Result<crate::macro_format::Display, String> {
+    // SAFETY: queries omit QDC_VIRTUAL_MODE_AWARE, so modeInfoIdx is the active union member.
+    let index = unsafe { path.sourceInfo.Anonymous.modeInfoIdx } as usize;
+    let mode = modes.get(index).ok_or(ENVIRONMENT_UNAVAILABLE)?;
+    if mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE || mode.id != path.sourceInfo.id {
+        return Err(ENVIRONMENT_UNAVAILABLE.into());
+    }
+    // SAFETY: infoType is checked above and the union comes from this query's initialized mode buffer.
+    let source = unsafe { mode.Anonymous.sourceMode };
+    Ok(crate::macro_format::Display {
+        identity: target_identity(path),
+        x: source.position.x,
+        y: source.position.y,
+        width: source.width,
+        height: source.height,
+        scale_factor: source_scale(&source)?,
         extra: Default::default(),
-    });
-    1
+    })
+}
+
+/// Measures effective DPI at this exact source surface; a failed per-display read stays unknown (zero), never a guessed scale.
+fn source_scale(source: &DISPLAYCONFIG_SOURCE_MODE) -> Result<f64, String> {
+    let bounds = RECT {
+        left: source.position.x,
+        top: source.position.y,
+        right: source
+            .position
+            .x
+            .checked_add_unsigned(source.width)
+            .ok_or(ENVIRONMENT_UNAVAILABLE)?,
+        bottom: source
+            .position
+            .y
+            .checked_add_unsigned(source.height)
+            .ok_or(ENVIRONMENT_UNAVAILABLE)?,
+    };
+    // SAFETY: initialized physical RECT is borrowed only during the lookup; null fallback forbids another monitor substitution.
+    let monitor = unsafe {
+        MonitorFromRect(
+            &bounds,
+            windows_sys::Win32::Graphics::Gdi::MONITOR_DEFAULTTONULL,
+        )
+    };
+    if monitor.is_null() {
+        return Ok(0.0);
+    }
+    let (mut dpi_x, mut dpi_y) = (0, 0);
+    // SAFETY: the OS-owned monitor is used synchronously and both DPI pointers address initialized locals.
+    let result = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+    if result < 0 {
+        return Ok(0.0);
+    }
+    Ok(f64::from(dpi_x) / f64::from(BASE_DPI))
+}
+
+/// Builds exactly the identity tested by the disposable diagnostic; friendly names and connector numbering are excluded.
+fn target_identity(path: &DISPLAYCONFIG_PATH_INFO) -> Option<crate::macro_format::DisplayIdentity> {
+    let mut name = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+            adapterId: path.targetInfo.adapterId,
+            id: path.targetInfo.id,
+        },
+        ..Default::default()
+    };
+    // SAFETY: header is the first field in the initialized repr(C) target request; size describes the complete writable allocation.
+    if unsafe { DisplayConfigGetDeviceInfo(std::ptr::from_mut(&mut name).cast()) } != 0 {
+        return None;
+    }
+    let device_path = display_text(&name.monitorDevicePath)?;
+    if device_path.is_empty() {
+        return None;
+    }
+    let digest = sha2::Sha256::digest(device_path.to_lowercase().as_bytes());
+    let id = format!("{}{:x}", crate::display_binding::ID_PREFIX, digest);
+    let friendly = display_text(&name.monitorFriendlyDeviceName)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| UNKNOWN_MONITOR_NAME.into());
+    Some(crate::macro_format::DisplayIdentity {
+        id,
+        name: friendly,
+        orientation: path.targetInfo.rotation as u32,
+        extra: Default::default(),
+    })
+}
+
+/// Decodes a bounded UTF-16 device-name buffer without reading beyond its first terminator.
+fn display_text(buffer: &[u16]) -> Option<String> {
+    let end = buffer
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(buffer.len());
+    String::from_utf16(&buffer[..end]).ok()
+}
+
+/// Returns the native display invalidation epoch without querying hardware or holding session state.
+pub fn display_revision() -> u64 {
+    DISPLAY_REVISION.load(Ordering::Acquire)
+}
+
+/// Wakes the background status worker after topology/settings changes; this callback work never enumerates hardware.
+fn invalidate_displays() {
+    let _guard = DISPLAY_WAKE.0.lock();
+    DISPLAY_REVISION.fetch_add(1, Ordering::AcqRel);
+    DISPLAY_WAKE.1.notify_all();
+}
+
+/// Sleeps until a native invalidation or the periodic fallback deadline, with no lost notification at wait entry.
+pub fn wait_display_refresh(revision: u64, interval: Duration) {
+    if let Ok(guard) = DISPLAY_WAKE.0.lock() {
+        let _wait = DISPLAY_WAKE
+            .1
+            .wait_timeout_while(guard, interval, |_| display_revision() == revision);
+    } else {
+        std::thread::sleep(interval);
+    }
 }
 
 /// Snapshots held inputs without injecting anything: modifiers first, then keys, then supported buttons.
@@ -2316,6 +2542,14 @@ unsafe extern "system" fn power_message(
 ) -> LRESULT {
     if message == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND as usize {
         queue_control(ControlJob::Suspend);
+    }
+    if matches!(
+        message,
+        WM_DISPLAYCHANGE
+            | windows_sys::Win32::UI::WindowsAndMessaging::WM_SETTINGCHANGE
+            | windows_sys::Win32::UI::WindowsAndMessaging::WM_DPICHANGED
+    ) {
+        invalidate_displays();
     }
     if message == WM_DISPLAYCHANGE {
         if let Some(session) = ENGINE.get() {

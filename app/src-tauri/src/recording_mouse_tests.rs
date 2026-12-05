@@ -18,7 +18,7 @@ fn button(button: MouseButton, down: bool, x: i32, y: i32) -> EventKind {
 fn saved(capture: &mut Capture) -> MacroDocument {
     capture.finish(STOP_TIME, STOP_POSITION);
     let mut recording = Recording::new(environment()).expect("Recording metadata");
-    recording.freeze(capture);
+    recording.freeze(capture).expect("Recording must freeze");
     let bytes = serde_json::to_vec(&recording.document).expect("Serialize capture");
     macro_format::decode(&bytes).expect("Valid saved mouse stream")
 }

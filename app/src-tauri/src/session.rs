@@ -8,6 +8,8 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+#[path = "session_displays.rs"]
+mod display_session;
 #[path = "session_global_play.rs"]
 mod global_play;
 #[path = "session_lifecycle.rs"]
@@ -124,6 +126,14 @@ pub struct SessionNotice {
 
 /// Native system boundaries; deterministic tests substitute desktop effects, never session internals.
 pub trait Platform: Send + Sync {
+    /// Observes physical display identities/settings on a worker; failures are not interpreted as removals.
+    fn playback_displays(&self) -> Result<Vec<crate::macro_format::Display>, String> {
+        Err(crate::playback_displays::UNVERIFIABLE.into())
+    }
+    /// Returns a lightweight native invalidation epoch; reading it must not enumerate hardware.
+    fn display_revision(&self) -> u64 {
+        0
+    }
     /// Delegates main close to a pending editor create/save, retaining that owner's success/failure exit policy.
     fn defer_close(&self) -> Result<bool, String> {
         Ok(false)
@@ -278,6 +288,8 @@ impl Default for State {
 
 /// Public session command boundary; a transition mutex serializes native start/cleanup without blocking capture callbacks.
 pub struct Session {
+    display_observation_sequence: std::sync::atomic::AtomicU64,
+    displays: Mutex<crate::playback_displays::PlaybackDisplays>,
     platform: Arc<dyn Platform>,
     state: Mutex<State>,
     transition: Mutex<()>,
@@ -287,6 +299,8 @@ impl Session {
     /// Binds external desktop effects to a new idle owner; starts no hooks or session.
     pub fn new(platform: Arc<dyn Platform>) -> Arc<Self> {
         Arc::new(Self {
+            display_observation_sequence: std::sync::atomic::AtomicU64::new(0),
+            displays: Mutex::new(crate::playback_displays::PlaybackDisplays::default()),
             platform,
             state: Mutex::new(State::default()),
             transition: Mutex::new(()),
@@ -365,6 +379,7 @@ impl Session {
     /// Refreshes idle availability and progress; a busy transition is left to its owner.
     pub fn refresh(&self) -> Result<Snapshot, String> {
         self.check_recording()?;
+        self.refresh_playback_displays()?;
         self.check_playback()?;
         if let Ok(_transition) = self.transition.try_lock() {
             if self.idle_available()? {

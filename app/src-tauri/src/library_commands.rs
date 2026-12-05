@@ -71,7 +71,7 @@ pub async fn delete_macro(
     let repository = service.repository()?;
     tauri::async_runtime::spawn_blocking(move || {
         let session = app.state::<Arc<crate::session::Session>>();
-        session.delete(confirmation_owner.as_deref(), || {
+        session.mutate_confirmed(confirmation_owner.as_deref(), || {
             let result = repository.delete(&macro_id, |state| {
                 if let Err(error) = app.emit(LIBRARY_EVENT, state) {
                     eprintln!("Library update delivery failed: {error}");
