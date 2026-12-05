@@ -1,9 +1,10 @@
 # ML-62 validation plan
 
 Status: runtime implementation, automated verification and both review axes
-passed on December 4, 2026. The owner verified playback continues when an unused
-display disconnects and stops when a required display disconnects. Other Windows
-acceptance checks below remain pending.
+passed on December 4, 2026. Owner playback acceptance was extended on December 5,
+2026, covering layout/primary changes, unused/required settings, multi-monitor
+scripts, cleanup, timing observations, recording changes, both views and legacy
+assignment. The remaining manual checks are listed below.
 A [completed identity experiment](ML-62-monitor-identity.md) records the method
 and owner observations; the disposable sample code was removed after testing.
 The owner confirmed stable IDs for monitors remaining on and for
@@ -76,9 +77,51 @@ commit `afa026f`:
 - Playback stopped when the script's associated (required) monitor was switched
   off and disconnected.
 
-These observations confirm the two reported disconnect scenarios. They do not
-establish the remaining scenarios, input cleanup details or transition race
-behavior.
+These initial observations establish the two reported disconnect scenarios;
+the subsequent report below extends that evidence.
+
+### Owner follow-up — December 5, 2026
+
+The owner reported the following against the twelve-item manual checklist:
+
+1. Moving the used display and changing the main display allowed the script to
+   run without stopping or errors.
+2. Changing an unused display's resolution, scale and orientation did not affect
+   playback during runs or between runs.
+3. Changing the used display's resolution, scale or orientation stopped playback;
+   each setting was tested separately.
+4. In a multi-monitor script, disconnecting a used display stopped playback.
+   Layout changes did not stop it; resolution, scale and orientation changes did.
+5. Held-input cleanup and recovery were verified: no stuck input, no automatic
+   resume on reconnection, and manual restart worked.
+6. Timing and repeat behavior were confirmed "to the best of my ability". This
+   is an observational result, not a measurement of dispatch lateness.
+7. Changes to any monitor stopped recording and saved the current script.
+   The report did not confirm the separate F8 or sleep/hibernate checks.
+8. The full/compact-view checklist was confirmed, including status, focus,
+   warnings, failure feedback and compact-window collision protection.
+9. Legacy assignment and backup checks were verified on multiple scripts.
+
+### Remaining manual checks
+
+- Confirm responsive F8 during a hold, an event wait and a repeat countdown;
+  confirm sleep/hibernate cancels playback without automatic resumption.
+- Play a keyboard-only script across display disconnections/layout changes;
+  verify a legacy keyboard-only script needs no monitor assignment.
+- Restart Windows with the relevant monitor combinations and verify saved
+  scripts still identify and target the correct physical displays. Test relevant
+  cable/port/dock changes separately.
+- Change displays close to a scheduled mouse action or during a drag and observe
+  targeting, cleanup and failure status. No atomic transition guarantee is claimed.
+- Confirm cross-display drag targeting, including any intermediate required
+  monitor. The multi-monitor report above confirms stop/continue behavior but
+  does not explicitly establish drag destinations.
+
+Exact translated destinations across negative origins and mixed DPI, and unused
+monitor reconnection during waits/repeat countdowns, were not separately described
+in the report. Retain these as targeted follow-ups where the confirmed checklist
+tests did not already exercise them. Required-mode refusal at startup was also
+not explicitly reported; the mode-change observations above concern active runs.
 
 Read-only native adapter evidence, December 4, 2026:
 `cargo test --manifest-path app/src-tauri/Cargo.toml --locked --offline --lib windows::native_monitor_identity_snapshot -- --ignored --nocapture`
@@ -130,6 +173,5 @@ cannot regress newer maps, confirmed failures win over transient query errors,
 and legacy field collisions retain their metadata without overwrites.
 
 The automated and read-only native results are separate from the owner's playback
-observations above. Beyond the two confirmed disconnect scenarios, the remaining
-Windows playback scenarios, configuration-transition/injection race and
-restart/cable/dock acceptance steps remain pending.
+observations above. Manual acceptance covers the reported scenarios, with the
+timing qualification retained. The remaining manual checks above are pending.

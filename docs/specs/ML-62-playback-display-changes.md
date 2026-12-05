@@ -4,8 +4,9 @@ Source: [ML-62](https://github.com/Dzahc/MacroLoom/issues/62).
 Design revised with the owner: December 4, 2026.
 Status: targeting, reassignment, failure policies, test seams and review base
 approved by the owner on December 4, 2026. Runtime implementation is complete;
-automated verification and both review axes passed. Windows playback acceptance
-and restart/cable/dock stability remain pending in the validation record.
+automated verification and both review axes passed. Owner playback acceptance
+was extended on December 5, 2026; the validation record distinguishes confirmed
+scenarios from remaining manual checks, including restart/cable/dock stability.
 
 ## Agreed behavior
 
@@ -189,7 +190,8 @@ identity matching, required-display filtering, translation, map invalidation dur
 input/waits/repeats, unchanged scheduling, genuine failures/cleanup, and status in
 both views deterministically. Separate Windows integration and owner observations,
 including restart checks. Record `npm --prefix app run verify` and its result in
-the issue or PR on implementation completion; no runtime acceptance is claimed.
+the issue or PR on implementation completion. Owner-reported runtime acceptance
+and its remaining gaps are recorded in the validation checklist.
 
 ## Windows API references
 
