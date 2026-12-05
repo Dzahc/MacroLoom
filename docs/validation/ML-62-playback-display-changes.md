@@ -1,7 +1,9 @@
 # ML-62 validation plan
 
 Status: runtime implementation, automated verification and both review axes
-passed on December 4, 2026. Windows playback acceptance remains pending.
+passed on December 4, 2026. The owner verified playback continues when an unused
+display disconnects and stops when a required display disconnects. Other Windows
+acceptance checks below remain pending.
 A [completed identity experiment](ML-62-monitor-identity.md) records the method
 and owner observations; the disposable sample code was removed after testing.
 The owner confirmed stable IDs for monitors remaining on and for
@@ -66,6 +68,18 @@ and schema-aware preservation of legacy extensions that conflict with new fields
 Use scratch applications and non-sensitive input. Do not interact with Google
 Play Games. Keep automated native checks separate from owner observations.
 
+Owner-reported playback evidence, December 4, 2026, following implementation
+commit `afa026f`:
+
+- Playback continued when an unrelated (unused) monitor was switched off and
+  disconnected.
+- Playback stopped when the script's associated (required) monitor was switched
+  off and disconnected.
+
+These observations confirm the two reported disconnect scenarios. They do not
+establish the remaining scenarios, input cleanup details or transition race
+behavior.
+
 Read-only native adapter evidence, December 4, 2026:
 `cargo test --manifest-path app/src-tauri/Cargo.toml --locked --offline --lib windows::native_monitor_identity_snapshot -- --ignored --nocapture`
 passed. It read the same three candidate IDs as the disposable diagnostic, two
@@ -115,6 +129,7 @@ duplicate geometry logic, diagnostics use shared constants, stale observations
 cannot regress newer maps, confirmed failures win over transient query errors,
 and legacy field collisions retain their metadata without overwrites.
 
-These are automated and read-only native results. The Windows target-application
-playback, configuration-transition/injection race and restart/cable/dock acceptance
-steps above remain pending; the identity experiment alone does not establish them.
+The automated and read-only native results are separate from the owner's playback
+observations above. Beyond the two confirmed disconnect scenarios, the remaining
+Windows playback scenarios, configuration-transition/injection race and
+restart/cable/dock acceptance steps remain pending.
