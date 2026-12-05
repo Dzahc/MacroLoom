@@ -2,7 +2,7 @@
 
 A disposable, read-only diagnostic tested the candidate identity on December 4, 2026. The owner requested removal of the sample code after the experiment; this
 document retains its method, findings and limits. Production playback integration
-is implemented; Windows playback acceptance remains pending in the
+is implemented; subsequent owner playback acceptance and remaining checks are in the
 [ML-62 validation plan](ML-62-playback-display-changes.md).
 
 ## Method
@@ -41,8 +41,10 @@ tests ignored, and 37 Python checks including those four disposable checks.
 
 ## Remaining validation
 
-Restart and cable/port/dock stability remain unverified, as do production
-playback targeting, mode/scale compatibility and notification-driven refresh.
+The owner subsequently confirmed restart playback on December 5, 2026, along
+with layout changes, required/unused mode settings and other runtime checks in
+the playback validation plan. This is playback evidence rather than a repeat of
+the raw-ID diagnostic. Cable/port/dock stability remains unverified.
 Windows does not guarantee that the monitor device path is an immutable physical
 hardware ID across all ports, docks, driver changes or reinstalls. The experiment
 supports the tested power-cycle cases without establishing those broader claims.

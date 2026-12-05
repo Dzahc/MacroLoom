@@ -6,7 +6,8 @@ Status: targeting, reassignment, failure policies, test seams and review base
 approved by the owner on December 4, 2026. Runtime implementation is complete;
 automated verification and both review axes passed. Owner playback acceptance
 was extended on December 5, 2026; the validation record distinguishes confirmed
-scenarios from remaining manual checks, including restart/cable/dock stability.
+scenarios, including restart playback, from remaining manual checks such as
+cable/port/dock stability.
 
 ## Agreed behavior
 
@@ -158,8 +159,9 @@ The [completed identity experiment](../validation/ML-62-monitor-identity.md)
 tested `monitorDevicePath` from `DisplayConfigGetDeviceInfo`, normalized to
 lowercase and hashed with SHA-256 under the `windows-monitor-path-v1:` prefix.
 The owner observed stable IDs for displays left on and those powered off/back on.
-Use that evidence when implementing acquisition; restart and cable/dock stability
-remain unverified. The disposable diagnostic code was removed after testing.
+Restart playback was subsequently confirmed by the owner on December 5, 2026;
+cable/port/dock stability remains unverified. The disposable diagnostic code was
+removed after testing.
 
 ## Supersession and presentation
 

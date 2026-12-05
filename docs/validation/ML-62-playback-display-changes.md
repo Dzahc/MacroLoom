@@ -4,12 +4,13 @@ Status: runtime implementation, automated verification and both review axes
 passed on December 4, 2026. Owner playback acceptance was extended on December 5,
 2026, covering layout/primary changes, unused/required settings, multi-monitor
 scripts, cleanup, timing observations, recording changes, both views and legacy
-assignment. The remaining manual checks are listed below.
+assignment and restart stability. The remaining manual checks are listed below.
 A [completed identity experiment](ML-62-monitor-identity.md) records the method
 and owner observations; the disposable sample code was removed after testing.
 The owner confirmed stable IDs for monitors remaining on and for
-monitors switched off/back on. Restart and cable/dock checks remain unverified;
-this identity evidence is not playback acceptance.
+monitors switched off/back on. Restart playback was subsequently confirmed on
+December 5; cable/port/dock changes remain unverified. The initial identity
+experiment is separate from playback acceptance.
 The owner approved reassignment, compatibility, failure
 policies, test seams and review base on December 4, 2026; the
 [specification](../specs/ML-62-playback-display-changes.md) defines pass/fail
@@ -102,15 +103,18 @@ The owner reported the following against the twelve-item manual checklist:
    warnings, failure feedback and compact-window collision protection.
 9. Legacy assignment and backup checks were verified on multiple scripts.
 
+The owner subsequently confirmed item 11, restart stability: saved scripts still
+identify and target the correct physical monitors after restarting Windows with
+the tested monitor combinations. Cable/port/dock changes were not separately
+reported and remain unverified.
+
 ### Remaining manual checks
 
 - Confirm responsive F8 during a hold, an event wait and a repeat countdown;
   confirm sleep/hibernate cancels playback without automatic resumption.
 - Play a keyboard-only script across display disconnections/layout changes;
   verify a legacy keyboard-only script needs no monitor assignment.
-- Restart Windows with the relevant monitor combinations and verify saved
-  scripts still identify and target the correct physical displays. Test relevant
-  cable/port/dock changes separately.
+- Test cable/port/dock changes separately if relevant to normal use.
 - Change displays close to a scheduled mouse action or during a drag and observe
   targeting, cleanup and failure status. No atomic transition guarantee is claimed.
 - Confirm cross-display drag targeting, including any intermediate required
