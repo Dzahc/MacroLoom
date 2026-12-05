@@ -40,9 +40,21 @@ pub mod fields {
     pub const AXIS: &str = "axis";
     /// Wheel displacement key.
     pub const DELTA: &str = "delta";
+    /// Physical display reference on monitor-local positioned events.
+    pub const DISPLAY: &str = "display";
+    /// Recorded monitor collection.
+    pub const DISPLAYS: &str = "displays";
+    /// Version-two per-monitor identity metadata.
+    pub const IDENTITY: &str = "identity";
 }
 
 pub const SCHEMA_VERSION: u32 = 1;
+/// Monitor-local format; version one remains explicitly readable for reassignment.
+pub const MONITOR_SCHEMA_VERSION: u32 = 2;
+/// Coordinate marker for legacy absolute desktop pixels.
+pub const DESKTOP_COORDINATES: &str = "screen_physical_pixels";
+/// Coordinate marker for display-referenced local physical pixels.
+pub const MONITOR_COORDINATES: &str = "monitor_local_physical_pixels";
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_EVENTS: usize = 100_000;
 pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -54,11 +66,10 @@ const MAX_VIRTUAL_KEY: u16 = 254;
 const NANOS_PER_MILLISECOND: u32 = 1_000_000;
 const MAX_TIMESTAMP_PRECISION: usize = 3;
 const PLATFORM: &str = "windows";
-const COORDINATE_SPACE: &str = "screen_physical_pixels";
 const BUTTON_COUNT: usize = 2;
 const LEFT_BUTTON_INDEX: usize = 0;
 const RIGHT_BUTTON_INDEX: usize = 1;
-const EVENT_COMMON_FIELDS: [&str; 2] = [fields::AT_MS, fields::TYPE];
+const EVENT_COMMON_FIELDS: [&str; 3] = [fields::AT_MS, fields::TYPE, fields::DISPLAY];
 const KEY_FIELDS: [&str; 2] = [fields::KEY, fields::NATIVE];
 const BUTTON_FIELDS: [&str; 3] = [fields::BUTTON, fields::X, fields::Y];
 const MOVE_FIELDS: [&str; 2] = [fields::X, fields::Y];
@@ -79,7 +90,7 @@ const PHYSICAL_DIMENSION_ERROR: &str = "must be a positive physical dimension";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-/// Validated version-one document; events are retained only while an action owns this snapshot.
+/// Validated legacy or monitor-local document; events are retained only while an action owns this snapshot.
 pub struct MacroDocument {
     pub schema_version: u32,
     pub id: String,
@@ -131,11 +142,24 @@ pub struct RecordingEnvironment {
 #[serde(rename_all = "camelCase")]
 /// One display uses signed physical origin coordinates and positive dimensions/scale.
 pub struct Display {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<DisplayIdentity>,
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+/// Per-monitor identity evidence; rotation is the Win32 landscape/portrait value (1–4).
+pub struct DisplayIdentity {
+    pub id: String,
+    pub name: String,
+    pub orientation: u32,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -216,6 +240,8 @@ pub enum WheelAxis {
 #[serde(rename_all = "camelCase")]
 /// Millisecond offset and payload retain their array position for equal-time ordering.
 pub struct RecordedEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
     pub at_ms: u64,
     #[serde(flatten)]
     pub data: EventData,
@@ -251,7 +277,7 @@ pub fn decode(bytes: &[u8]) -> Result<MacroDocument, ValidationError> {
 /// Reads typed root fields after checking the format version; unknown metadata fields are ignored.
 fn document_from_value(root: &Value) -> Result<MacroDocument, ValidationError> {
     let schema_version: u32 = field(root, fields::SCHEMA_VERSION)?;
-    if schema_version != SCHEMA_VERSION {
+    if ![SCHEMA_VERSION, MONITOR_SCHEMA_VERSION].contains(&schema_version) {
         return Err(ValidationError::new(
             fields::SCHEMA_VERSION,
             "unsupported schema version",
@@ -264,12 +290,47 @@ fn document_from_value(root: &Value) -> Result<MacroDocument, ValidationError> {
         name,
         created_at: field(root, fields::CREATED_AT)?,
         updated_at: field(root, fields::UPDATED_AT)?,
-        recording: field(root, fields::RECORDING)?,
+        recording: recording_field(root, schema_version)?,
         duration_ms: field(root, fields::DURATION_MS)?,
         playback: field(root, fields::PLAYBACK)?,
-        events: events_field(root)?,
+        events: events_field(root, schema_version)?,
         extra: extra_metadata(root),
     })
+}
+
+/// Decodes monitor fields according to their schema, retaining any version-one identity annotation as unrelated metadata.
+fn recording_field(root: &Value, version: u32) -> Result<RecordingEnvironment, ValidationError> {
+    if version != SCHEMA_VERSION {
+        return field(root, fields::RECORDING);
+    }
+    let mut value: Value = field(root, fields::RECORDING)?;
+    let annotations = legacy_display_annotations(&mut value);
+    let mut environment: RecordingEnvironment = serde_json::from_value(value)
+        .map_err(|error| ValidationError::new(fields::RECORDING, error.to_string()))?;
+    for (display, annotation) in environment.displays.iter_mut().zip(annotations) {
+        if let Some(annotation) = annotation {
+            display.extra.insert(fields::IDENTITY.into(), annotation);
+        }
+    }
+    Ok(environment)
+}
+
+/// Removes newly reserved identity fields only from the decoding copy; their original values survive in the returned annotations.
+fn legacy_display_annotations(value: &mut Value) -> Vec<Option<Value>> {
+    let Some(displays) = value
+        .get_mut(fields::DISPLAYS)
+        .and_then(Value::as_array_mut)
+    else {
+        return Vec::new();
+    };
+    displays
+        .iter_mut()
+        .map(|display| {
+            display
+                .as_object_mut()
+                .and_then(|object| object.remove(fields::IDENTITY))
+        })
+        .collect()
 }
 
 /// Reads stable identity and display name together, identifying either missing or mistyped field.
@@ -298,7 +359,7 @@ fn extra_metadata(root: &Value) -> Map<String, Value> {
 }
 
 /// Bounds event count before constructing typed events and identifies malformed payloads by array index.
-fn events_field(root: &Value) -> Result<Vec<RecordedEvent>, ValidationError> {
+fn events_field(root: &Value, version: u32) -> Result<Vec<RecordedEvent>, ValidationError> {
     let values = root
         .get(fields::EVENTS)
         .and_then(Value::as_array)
@@ -313,13 +374,23 @@ fn events_field(root: &Value) -> Result<Vec<RecordedEvent>, ValidationError> {
     values
         .iter()
         .enumerate()
-        .map(|(index, value)| decode_event(value, index))
+        .map(|(index, value)| decode_event(value, index, version == SCHEMA_VERSION))
         .collect()
 }
 
 /// Decodes one event and retains unrecognized fields without colliding with validated payload fields.
-fn decode_event(value: &Value, index: usize) -> Result<RecordedEvent, ValidationError> {
-    let mut event: RecordedEvent = serde_json::from_value(value.clone()).map_err(|error| {
+fn decode_event(
+    value: &Value,
+    index: usize,
+    legacy: bool,
+) -> Result<RecordedEvent, ValidationError> {
+    let mut decoded = value.clone();
+    if legacy {
+        if let Some(object) = decoded.as_object_mut() {
+            object.remove(fields::DISPLAY);
+        }
+    }
+    let mut event: RecordedEvent = serde_json::from_value(decoded).map_err(|error| {
         ValidationError::new(format!("{}[{index}]", fields::EVENTS), error.to_string())
     })?;
     let fields = event.data.fields();
@@ -327,7 +398,9 @@ fn decode_event(value: &Value, index: usize) -> Result<RecordedEvent, Validation
         object
             .iter()
             .filter(|(key, _)| {
-                !EVENT_COMMON_FIELDS.contains(&key.as_str()) && !fields.contains(&key.as_str())
+                let legacy_annotation = legacy && key.as_str() == self::fields::DISPLAY;
+                (!EVENT_COMMON_FIELDS.contains(&key.as_str()) || legacy_annotation)
+                    && !fields.contains(&key.as_str())
             })
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect()
@@ -351,7 +424,8 @@ fn validate(document: &MacroDocument) -> Result<(), ValidationError> {
     )?;
     validate_playback(&document.playback)?;
     validate_environment(&document.recording)?;
-    validate_events(&document.events, document.duration_ms)
+    validate_events(&document.events, document.duration_ms)?;
+    crate::display_binding::validate(document)
 }
 
 /// Checks canonical UUID syntax without constraining its generation version.
@@ -439,7 +513,7 @@ fn validate_environment(environment: &RecordingEnvironment) -> Result<(), Valida
         "unsupported recording platform",
     )?;
     require(
-        environment.coordinate_space == COORDINATE_SPACE,
+        [DESKTOP_COORDINATES, MONITOR_COORDINATES].contains(&environment.coordinate_space.as_str()),
         "recording.coordinateSpace",
         "must use physical screen pixels",
     )?;

@@ -13,6 +13,10 @@ import {
 } from './library-model.ts';
 import type { BackendLibraryState, MacroDocument } from './macro-contract.ts';
 import type { RecordingOutcome } from './session-contract.ts';
+import {
+  MONITOR_TEXT,
+  type MonitorAssignmentCommit,
+} from './monitor-assignment-contract.ts';
 import { OutcomeQueue } from './outcome-queue.ts';
 import { RENAME_TEXT, type RenameCompletion } from './rename-contract.ts';
 import {
@@ -234,6 +238,15 @@ export class LibraryController {
       return;
     }
     this.propertySaved(completion, RENAME_TEXT.updated);
+  }
+
+  /** @param receipt Authoritative assignment commit. @returns Nothing; reconciles backend metadata and explains preserved originals without changing selection. */
+  reassigned(receipt: MonitorAssignmentCommit): void {
+    if (receipt.library) this.apply(receipt.library);
+    this.outcome(
+      receipt.warning ? 'failure' : 'success',
+      receipt.warning || MONITOR_TEXT.saved,
+    );
   }
 
   /** @param completion Authoritative property receipt. @returns Nothing; selection and list order follow committed metadata only. */

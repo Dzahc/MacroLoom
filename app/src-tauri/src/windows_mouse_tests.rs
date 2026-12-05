@@ -30,7 +30,7 @@ fn saved_native_capture(
     let mut recording =
         crate::recording::Recording::new(crate::recording::test_support::environment())
             .expect("Recording metadata");
-    recording.freeze(&capture);
+    recording.freeze(&capture).expect("Recording must freeze");
     let bytes = serde_json::to_vec(&recording.document).expect("Serialize native capture");
     crate::macro_format::decode(&bytes).expect("Valid native mouse stream")
 }

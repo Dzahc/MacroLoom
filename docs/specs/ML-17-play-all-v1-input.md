@@ -21,12 +21,20 @@ native activation. This startup snapshot does not lock physical input or promise
 protection against later manual interference. Show shared-cursor/focus guidance
 and tell users to record a target-window click before typing.
 
-Validate the recorded keyboard layout and physical monitor geometry/scales before
-dispatch and observe relevant changes during the run. Display power alone does
-not interrupt compatible playback: dark screens with unchanged desktop geometry
-can continue. Actual layout changes and system sleep interrupt the run; never
-replay an overdue backlog on resume. Environment extension metadata does not
-affect compatibility. Target-window recognition/remapping remains deferred.
+Validate the recorded keyboard layout, platform, and coordinate space before
+dispatch and observe relevant changes during the run. Under the superseding
+[ML-62 design](ML-62-playback-display-changes.md), positioned events reference
+physical display identities and monitor-local pixels, translated using current
+desktop origins. Unused display changes and successfully resolved origin/number
+changes do not interrupt playback or warn. ML-62 requires matching resolution,
+scale and landscape/portrait orientation on required displays, explicit per-script
+legacy assignment with an original backup, and failure/cleanup when a required
+identity is missing/ambiguous or its invalidated map is unverifiable at dispatch.
+Those policies are implemented through ML-62. System sleep still
+cancels the run; never replay overdue input on resume. Environment extension
+metadata does not affect comparison. Target-window discovery/remapping remains
+deferred; monitor-local translation is included through ML-62. The completed
+ML-17 acceptance record remains historical.
 
 Keep the existing per-event collision check against the compact window's current
 actual physical bounds. Do not add an upfront collision scan or automatically

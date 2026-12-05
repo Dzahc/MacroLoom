@@ -72,10 +72,10 @@ impl PreparedSave {
 }
 
 /// Owns only a uniquely created staging file; cleanup never touches the prior committed macro.
-struct StagedFile(PathBuf);
+pub(super) struct StagedFile(PathBuf);
 impl StagedFile {
     /// Writes and flushes bytes beside the destination; failure removes the partial staging file.
-    fn write(directory: &Path, bytes: &[u8]) -> Result<Self, ValidationError> {
+    pub(super) fn write(directory: &Path, bytes: &[u8]) -> Result<Self, ValidationError> {
         let sequence = NEXT_SAVE.fetch_add(SAVE_SEQUENCE_INCREMENT, Ordering::Relaxed);
         let path = directory.join(format!(
             "{TEMP_PREFIX}-{}-{sequence}.{TEMP_EXTENSION}",
@@ -92,7 +92,7 @@ impl StagedFile {
         Ok(staged)
     }
     /// Atomically replaces the destination on the same filesystem; failed rename preserves the prior file.
-    fn commit(&self, destination: &Path) -> Result<(), ValidationError> {
+    pub(super) fn commit(&self, destination: &Path) -> Result<(), ValidationError> {
         fs::rename(&self.0, destination).map_err(storage_error)
     }
 }
@@ -134,7 +134,7 @@ impl Repository {
         Ok(self.save_receipt(true, name, self.install_saved(id, entry)))
     }
     /// Captures only a loaded writable association; no untrusted path or concurrent deletion can reach disk.
-    fn save_association(&self, id: &str) -> Result<(PathBuf, Vec<u8>), ValidationError> {
+    pub(super) fn save_association(&self, id: &str) -> Result<(PathBuf, Vec<u8>), ValidationError> {
         let state = self.snapshot().map_err(storage_error)?;
         if state.loading || !state.writable || state.deleting.is_some() {
             return Err(storage_error(SAVE_UNAVAILABLE));
@@ -146,7 +146,7 @@ impl Repository {
         Ok((path, fingerprint))
     }
     /// Installs metadata prepared before commit without another fallible disk read; poison preserves the commit receipt.
-    fn install_saved(&self, id: &str, entry: Entry) -> Result<LibraryState, String> {
+    pub(super) fn install_saved(&self, id: &str, entry: Entry) -> Result<LibraryState, String> {
         let mut inner = self.lock()?;
         inner.entries.insert(id.into(), entry);
         inner.state.macros = sorted_summaries(&inner.entries);
@@ -188,7 +188,7 @@ fn validate_properties(name: &str, playback: &PlaybackProperties) -> Result<(), 
     Ok(())
 }
 /// Returns the same bytes compared and decoded; missing or changed files reject no-op and changed saves alike.
-fn unchanged_bytes(path: &Path, fingerprint: &[u8]) -> Result<Vec<u8>, ValidationError> {
+pub(super) fn unchanged_bytes(path: &Path, fingerprint: &[u8]) -> Result<Vec<u8>, ValidationError> {
     let bytes = read_bounded(path).map_err(|error| {
         ValidationError::new(
             error.field,

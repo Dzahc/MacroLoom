@@ -102,10 +102,12 @@ impl Session {
             )
         };
         self.publish()?;
-        if recording.document.events.is_empty() {
-            recording.freeze(&capture);
-        }
-        let result = self.platform.save_recording(&mut recording);
+        let prepared = if recording.document.events.is_empty() {
+            recording.freeze(&capture)
+        } else {
+            Ok(())
+        };
+        let result = prepared.and_then(|()| self.platform.save_recording(&mut recording));
         self.recording_result(recording, result)?;
         self.idle_shortcuts()?;
         self.publish()

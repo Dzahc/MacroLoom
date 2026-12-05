@@ -26,7 +26,7 @@ export type NativeKey = Readonly<{
   virtualKey: number;
   extended: boolean;
 }>;
-export type RecordedEvent = Readonly<{ atMs: number }> &
+export type RecordedEvent = Readonly<{ atMs: number; display?: string }> &
   (
     | Readonly<{ type: 'key_down' | 'key_up'; key: string; native: NativeKey }>
     | Readonly<{
@@ -52,19 +52,22 @@ export type MacroDocument = Readonly<{
   updatedAt: string;
   recording: Readonly<{
     platform: 'windows';
-    coordinateSpace: 'screen_physical_pixels';
+    coordinateSpace: 'screen_physical_pixels' | 'monitor_local_physical_pixels';
     keyboardLayout: string;
-    displays: readonly Readonly<{
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      scaleFactor: number;
-    }>[];
+    displays: readonly PhysicalDisplay[];
   }>;
   durationMs: number;
   playback: PlaybackProperties;
   events: readonly RecordedEvent[];
+}>;
+
+export type PhysicalDisplay = Readonly<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  identity?: Readonly<{ id: string; name: string; orientation: number }>;
 }>;
 
 export const LIBRARY_COMMAND = {

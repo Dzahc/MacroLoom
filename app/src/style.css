@@ -156,7 +156,8 @@ svg {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.session-controls button {
+.session-controls button,
+.monitor-assignment-prompt button {
   min-height: var(--control-size);
   margin: var(--space-label) var(--space-control) 0 0;
   padding: var(--space-control) var(--space-inline);
@@ -352,6 +353,23 @@ svg {
   background: var(--surface);
   box-shadow: 0 0.5rem 2rem #0004;
 }
+
+.monitor-assignment-field {
+  display: grid;
+  gap: var(--space-label);
+  margin-block: var(--space-inline);
+}
+.monitor-assignment-field select {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-control);
+}
+.monitor-assignment-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-inline);
+}
 .delete-dialog::backdrop {
   background: #0006;
 }
@@ -374,6 +392,13 @@ svg {
 }
 .delete-dialog footer {
   justify-content: flex-end;
+}
+.monitor-assignment-dialog .delete-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-inline);
+  margin-top: var(--space-panel);
 }
 .delete-dialog button {
   min-width: var(--control-size);

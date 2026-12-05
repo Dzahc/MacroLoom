@@ -31,6 +31,27 @@ const LAST_FIRST_Y: i32 = 1079;
 const DISPLAY_SCALES: [f64; 4] = [1.0, 1.25, 1.5, 1.75];
 const RAPID_REPEAT_RUNS: usize = 128;
 const HELD_RELEASE_COUNT: usize = 2;
+const MONITOR_ID: &str = "windows-monitor-path-v1:session-test";
+const MONITOR_NAME: &str = "Session test monitor";
+const LANDSCAPE: u32 = 1;
+const MOVED_ORIGIN_X: i32 = -3000;
+const MOVED_ORIGIN_Y: i32 = -1080;
+const MOVED_TARGET_X: i32 = -1100;
+const MOVED_TARGET_Y: i32 = -980;
+const UNUSED_MONITOR_ID: &str = "windows-monitor-path-v1:unused-session-test";
+const CHANGED_SCALE: f64 = 2.0;
+const PORTRAIT: u32 = 2;
+const OBSERVATION_FAILED: &str = "Simulated display observation failure";
+const THIRD_MONITOR_ID: &str = "windows-monitor-path-v1:third-session-test";
+const SECOND_MONITOR_ORIGIN: i32 = 0;
+const THIRD_MONITOR_ORIGIN: i32 = 1920;
+const SECOND_MONITOR_POINT: i32 = 100;
+const THIRD_MONITOR_POINT: i32 = 2000;
+const THIRD_MONITOR_LOCAL_POINT: i32 = 80;
+const SECOND_MONITOR_MOVED_POINT: i32 = -2900;
+const MOVED_DRAG_POINT_X: i32 = -1150;
+const MAP_REPEAT_RUNS: u64 = 2;
+const MAP_REPEAT_INTERVAL_MS: u64 = 200;
 type Callback = Box<dyn FnOnce() + Send>;
 
 #[test]
@@ -265,6 +286,10 @@ struct Desktop {
     on_entry: Mutex<Option<Callback>>,
     on_inject: Mutex<Option<Callback>>,
     on_rejection: Mutex<Option<Callback>>,
+    live_displays: Mutex<Result<Vec<crate::macro_format::Display>, String>>,
+    display_revision: std::sync::atomic::AtomicU64,
+    display_queries: AtomicUsize,
+    on_observe: Mutex<Option<Callback>>,
 }
 impl Desktop {
     /// Commits a second distinguishable saved macro for release-time and deferred selection tests.
@@ -274,7 +299,7 @@ impl Desktop {
         let mut capture = Capture::default();
         capture.events = events();
         capture.duration = END;
-        recording.freeze(&capture);
+        recording.freeze(&capture).expect("Recording must freeze");
         recording.document.playback.speed = NONDEFAULT_SPEED;
         recording.document.playback.repeat_mode = crate::macro_format::RepeatMode::Fixed;
         recording.document.playback.total_runs = NONDEFAULT_RUNS;
@@ -295,11 +320,12 @@ impl Desktop {
         environment: RecordingEnvironment,
     ) -> Arc<Self> {
         let folder = Folder::new();
+        let live_displays = environment.displays.clone();
         let mut recording = Recording::new(environment).expect("Fixture recording");
         let mut capture = Capture::default();
         capture.events = events;
         capture.duration = duration;
-        recording.freeze(&capture);
+        recording.freeze(&capture).expect("Recording must freeze");
         recording.document.playback.speed = NONDEFAULT_SPEED;
         recording.document.playback.repeat_mode = crate::macro_format::RepeatMode::Fixed;
         recording.document.playback.total_runs = NONDEFAULT_RUNS;
@@ -322,6 +348,10 @@ impl Desktop {
             on_entry: Mutex::new(None),
             on_inject: Mutex::new(None),
             on_rejection: Mutex::new(None),
+            live_displays: Mutex::new(Ok(live_displays)),
+            display_revision: std::sync::atomic::AtomicU64::new(0),
+            display_queries: AtomicUsize::new(0),
+            on_observe: Mutex::new(None),
         })
     }
     /// Starts the same selected-ID, arrival-bound workflow invoked by real Play and double click.
@@ -343,6 +373,20 @@ impl Desktop {
     }
 }
 impl Platform for Desktop {
+    /// Substitutes OS display observation while exercising the real session mapping and validation.
+    fn playback_displays(&self) -> Result<Vec<crate::macro_format::Display>, String> {
+        self.display_queries.fetch_add(1, Ordering::AcqRel);
+        let observed = self.live_displays.lock().unwrap().clone();
+        let callback = self.on_observe.lock().unwrap().take();
+        if let Some(callback) = callback {
+            callback();
+        }
+        observed
+    }
+    /// Exposes an external topology invalidation without enumerating hardware during event dispatch.
+    fn display_revision(&self) -> u64 {
+        self.display_revision.load(Ordering::Acquire)
+    }
     /// Uses the real bounded decoder, ID association and external-change fingerprint guard.
     fn playback(&self, id: &str) -> Result<MacroDocument, String> {
         self.folder.repository.read(id)
@@ -432,6 +476,446 @@ impl Platform for Desktop {
     fn publish(&self, snapshot: Snapshot) {
         self.snapshots.lock().expect("Snapshots").push(snapshot);
     }
+}
+
+/// Builds monitor-local metadata while leaving raw fixture input in desktop pixels for real recording conversion.
+fn monitor_environment() -> RecordingEnvironment {
+    let mut environment = test_support::environment();
+    environment.coordinate_space = crate::macro_format::MONITOR_COORDINATES.into();
+    environment.displays[0].identity = Some(crate::macro_format::DisplayIdentity {
+        id: MONITOR_ID.into(),
+        name: MONITOR_NAME.into(),
+        orientation: LANDSCAPE,
+        extra: Default::default(),
+    });
+    environment
+}
+
+#[test]
+/// Moving a required monitor during a hold translates later input to its new origin and preserves cleanup ownership.
+fn monitor_local_playback_follows_current_origin_during_a_hold() {
+    let transitions = vec![
+        Event {
+            at: Duration::ZERO,
+            kind: EventKind::Mouse {
+                button: MouseButton::Left,
+                down: true,
+                x: test_support::TEST_X,
+                y: test_support::TEST_Y,
+            },
+        },
+        Event {
+            at: Duration::ZERO,
+            kind: EventKind::Mouse {
+                button: MouseButton::Left,
+                down: false,
+                x: test_support::TEST_X,
+                y: test_support::TEST_Y,
+            },
+        },
+    ];
+    let desktop = Desktop::with_environment(transitions.clone(), END, monitor_environment());
+    desktop.configure(|settings| settings.repeat_mode = crate::macro_format::RepeatMode::Once);
+    let session = Session::new(desktop.clone());
+    let weak = Arc::downgrade(&session);
+    let changed = desktop.clone();
+    *desktop.on_inject.lock().unwrap() = Some(Box::new(move || {
+        let mut displays = monitor_environment().displays;
+        displays[0].x = MOVED_ORIGIN_X;
+        displays[0].y = MOVED_ORIGIN_Y;
+        *changed.live_displays.lock().unwrap() = Ok(displays);
+        changed.display_revision.fetch_add(1, Ordering::AcqRel);
+        weak.upgrade().unwrap().refresh().unwrap();
+    }));
+    desktop.play(&session).expect("Compatible local playback");
+    let result = completed(&session);
+    assert_eq!(result.message, crate::playback::COMPLETE);
+    assert_eq!(
+        *desktop.events.lock().unwrap(),
+        [
+            transitions[0].kind.clone(),
+            EventKind::Mouse {
+                button: MouseButton::Left,
+                down: false,
+                x: MOVED_TARGET_X,
+                y: MOVED_TARGET_Y
+            }
+        ]
+    );
+    assert!(desktop.releases.lock().unwrap().is_empty());
+}
+
+#[test]
+/// A transient per-display identity read failure can recover before mouse dispatch without cancelling keys or restarting playback.
+fn temporary_identity_observation_recovers_before_mouse_deadline() {
+    let desktop = Desktop::with_environment(events(), END, monitor_environment());
+    let session = Session::new(desktop.clone());
+    let weak = Arc::downgrade(&session);
+    let changed = desktop.clone();
+    *desktop.on_inject.lock().unwrap() = Some(Box::new(move || {
+        let mut unreadable = monitor_environment().displays;
+        unreadable[0].identity = None;
+        *changed.live_displays.lock().unwrap() = Ok(unreadable);
+        let session = weak.upgrade().unwrap();
+        session.refresh().unwrap();
+        *changed.live_displays.lock().unwrap() = Ok(monitor_environment().displays);
+        session.refresh().unwrap();
+    }));
+    desktop.play(&session).expect("Initial required map");
+    let result = completed(&session);
+    assert_eq!(result.message, crate::playback::COMPLETE);
+    assert_eq!(*desktop.events.lock().unwrap(), repeated_kinds(&events()));
+}
+
+#[test]
+/// Removing or changing an unused same-model monitor and reversing enumeration never interrupts required-display playback.
+fn unused_monitor_changes_and_enumeration_order_do_not_interrupt_playback() {
+    let mut recorded = monitor_environment();
+    let mut unused = recorded.displays[0].clone();
+    unused.x = 0;
+    unused.identity.as_mut().unwrap().id = UNUSED_MONITOR_ID.into();
+    recorded.displays.push(unused.clone());
+    unused.scale_factor = CHANGED_SCALE;
+    unused.identity.as_mut().unwrap().orientation = PORTRAIT;
+    let required = recorded.displays[0].clone();
+    for current in [vec![required.clone()], vec![unused, required]] {
+        let desktop = Desktop::with_environment(events(), END, recorded.clone());
+        let session = Session::new(desktop.clone());
+        let weak = Arc::downgrade(&session);
+        let changed = desktop.clone();
+        *desktop.on_inject.lock().unwrap() = Some(Box::new(move || {
+            *changed.live_displays.lock().unwrap() = Ok(current);
+            changed.display_revision.fetch_add(1, Ordering::AcqRel);
+            weak.upgrade().unwrap().refresh().unwrap();
+        }));
+        desktop.play(&session).unwrap();
+        assert_eq!(completed(&session).message, crate::playback::COMPLETE);
+        assert_eq!(*desktop.events.lock().unwrap(), repeated_kinds(&events()));
+    }
+}
+
+#[test]
+/// Missing/ambiguous identities and incompatible required modes refuse startup before even the keyboard prefix.
+fn required_display_identity_and_modes_are_checked_before_input() {
+    let original = monitor_environment().displays[0].clone();
+    let mut scale = original.clone();
+    scale.scale_factor = CHANGED_SCALE;
+    let mut resolution = original.clone();
+    resolution.width += 1;
+    let mut rotation = original.clone();
+    rotation.identity.as_mut().unwrap().orientation = PORTRAIT;
+    let mut other_identity = original.clone();
+    other_identity.identity.as_mut().unwrap().id = UNUSED_MONITOR_ID.into();
+    for current in [
+        Vec::new(),
+        vec![original.clone(), original],
+        vec![scale],
+        vec![resolution],
+        vec![rotation],
+        vec![other_identity],
+    ] {
+        let desktop = Desktop::with_environment(events(), END, monitor_environment());
+        *desktop.live_displays.lock().unwrap() = Ok(current);
+        let session = Session::new(desktop.clone());
+        assert!(desktop.play(&session).is_err());
+        assert!(desktop.events.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+/// Known invalidation and unrecovered observation failures stop before mouse input, retaining and releasing only accepted keys.
+fn unverifiable_map_stops_at_mouse_dispatch_without_stale_input() {
+    for failed_query in [false, true] {
+        let desktop = Desktop::with_environment(events(), END, monitor_environment());
+        let session = Session::new(desktop.clone());
+        let weak = Arc::downgrade(&session);
+        let changed = desktop.clone();
+        *desktop.on_inject.lock().unwrap() = Some(Box::new(move || {
+            changed.display_revision.fetch_add(1, Ordering::AcqRel);
+            if failed_query {
+                *changed.live_displays.lock().unwrap() = Err(OBSERVATION_FAILED.into());
+                weak.upgrade().unwrap().refresh().unwrap();
+            }
+        }));
+        desktop.play(&session).unwrap();
+        assert!(completed(&session)
+            .message
+            .contains(crate::playback_displays::UNVERIFIABLE));
+        assert_eq!(desktop.events.lock().unwrap().len(), REJECTED_BUTTON);
+        assert_eq!(
+            *desktop.releases.lock().unwrap(),
+            [Held::Key(
+                test_support::TEST_KEY,
+                test_support::TEST_SCAN,
+                false
+            )]
+        );
+    }
+}
+
+#[test]
+/// Keyboard-only files neither query displays nor fail because display discovery is unavailable.
+fn keyboard_only_playback_has_no_display_prerequisite() {
+    let keys = vec![
+        Event {
+            at: Duration::ZERO,
+            kind: test_support::key(true),
+        },
+        Event {
+            at: Duration::ZERO,
+            kind: test_support::key(false),
+        },
+    ];
+    let desktop = Desktop::with_environment(keys.clone(), END, monitor_environment());
+    *desktop.live_displays.lock().unwrap() = Err(OBSERVATION_FAILED.into());
+    let session = Session::new(desktop.clone());
+    desktop.play(&session).unwrap();
+    assert_eq!(completed(&session).message, crate::playback::COMPLETE);
+    assert_eq!(*desktop.events.lock().unwrap(), repeated_kinds(&keys));
+    assert_eq!(desktop.display_queries.load(Ordering::Acquire), 0);
+}
+
+#[test]
+/// Removing a required display during a long event wait cancels promptly and releases accepted held input.
+fn required_display_loss_during_wait_releases_owned_keys() {
+    let mut source = events();
+    for event in &mut source[FIRST_INJECTION..] {
+        event.at = LONG_WAIT;
+    }
+    let desktop = Desktop::with_environment(source, LONG_WAIT, monitor_environment());
+    let session = Session::new(desktop.clone());
+    let weak = Arc::downgrade(&session);
+    let changed = desktop.clone();
+    *desktop.on_inject.lock().unwrap() = Some(Box::new(move || {
+        *changed.live_displays.lock().unwrap() = Ok(Vec::new());
+        changed.display_revision.fetch_add(1, Ordering::AcqRel);
+        weak.upgrade().unwrap().refresh().unwrap();
+    }));
+    desktop.play(&session).unwrap();
+    let result = completed(&session);
+    assert!(result
+        .message
+        .contains(crate::display_binding::REQUIRED_UNAVAILABLE));
+    assert_eq!(desktop.events.lock().unwrap().len(), FIRST_INJECTION);
+    assert_eq!(
+        *desktop.releases.lock().unwrap(),
+        [Held::Key(
+            test_support::TEST_KEY,
+            test_support::TEST_SCAN,
+            false
+        )]
+    );
+}
+
+#[test]
+/// Intermediate retained drag samples impose display requirements and each point translates independently across monitors.
+fn cross_display_drag_requires_and_translates_every_retained_display() {
+    let mut metadata = monitor_environment();
+    let mut second = metadata.displays[0].clone();
+    second.x = SECOND_MONITOR_ORIGIN;
+    second.identity.as_mut().unwrap().id = UNUSED_MONITOR_ID.into();
+    let mut third = second.clone();
+    third.x = THIRD_MONITOR_ORIGIN;
+    third.identity.as_mut().unwrap().id = THIRD_MONITOR_ID.into();
+    metadata.displays.extend([second, third]);
+    let source = vec![
+        Event {
+            at: Duration::ZERO,
+            kind: EventKind::Mouse {
+                button: MouseButton::Left,
+                down: true,
+                x: test_support::TEST_X,
+                y: test_support::TEST_Y,
+            },
+        },
+        Event {
+            at: Duration::ZERO,
+            kind: EventKind::Move {
+                x: THIRD_MONITOR_POINT,
+                y: test_support::TEST_Y,
+            },
+        },
+        Event {
+            at: Duration::ZERO,
+            kind: EventKind::Move {
+                x: SECOND_MONITOR_POINT,
+                y: test_support::TEST_Y,
+            },
+        },
+        Event {
+            at: Duration::ZERO,
+            kind: EventKind::Mouse {
+                button: MouseButton::Left,
+                down: false,
+                x: test_support::TEST_X,
+                y: test_support::TEST_Y,
+            },
+        },
+    ];
+    let desktop = Desktop::with_environment(source.clone(), END, metadata.clone());
+    desktop.configure(|settings| settings.repeat_mode = crate::macro_format::RepeatMode::Once);
+    let session = Session::new(desktop.clone());
+    *desktop.live_displays.lock().unwrap() = Ok(metadata.displays[..REJECTED_BUTTON].to_vec());
+    assert!(desktop.play(&session).is_err());
+    assert!(desktop.events.lock().unwrap().is_empty());
+    metadata.displays[1].x = MOVED_ORIGIN_X;
+    metadata.displays[2].x = SECOND_MONITOR_ORIGIN;
+    metadata.displays[2].y = MOVED_ORIGIN_Y;
+    metadata.displays.reverse();
+    *desktop.live_displays.lock().unwrap() = Ok(metadata.displays);
+    desktop.play(&session).unwrap();
+    assert_eq!(completed(&session).message, crate::playback::COMPLETE);
+    assert_eq!(
+        *desktop.events.lock().unwrap(),
+        [
+            source[0].kind.clone(),
+            EventKind::Move {
+                x: THIRD_MONITOR_LOCAL_POINT,
+                y: MOVED_TARGET_Y
+            },
+            EventKind::Move {
+                x: SECOND_MONITOR_MOVED_POINT,
+                y: test_support::TEST_Y
+            },
+            source[3].kind.clone()
+        ]
+    );
+}
+
+#[test]
+/// A refreshed map during a repeat interval supplies the next run's targets while preserving run counts and held-input cleanup.
+fn repeat_interval_refresh_uses_new_monitor_geometry_for_next_run() {
+    let desktop = Desktop::with_environment(events(), END, monitor_environment());
+    desktop.configure(|settings| {
+        settings.total_runs = MAP_REPEAT_RUNS;
+        settings.interval_ms = MAP_REPEAT_INTERVAL_MS;
+    });
+    let session = Session::new(desktop.clone());
+    desktop.play(&session).unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    while session.snapshot().unwrap().phase != Phase::Interval {
+        assert!(Instant::now() < deadline, "Expected repeat interval");
+        std::thread::sleep(POLL);
+    }
+    let mut current = monitor_environment().displays;
+    current[0].x = MOVED_ORIGIN_X;
+    current[0].y = MOVED_ORIGIN_Y;
+    *desktop.live_displays.lock().unwrap() = Ok(current);
+    desktop.display_revision.fetch_add(1, Ordering::AcqRel);
+    session.refresh().unwrap();
+    assert_eq!(completed(&session).message, crate::playback::COMPLETE);
+    let observed = desktop.events.lock().unwrap();
+    let split = events().len();
+    assert_eq!(observed[..split], repeated_kinds(&events())[..split]);
+    assert_eq!(
+        observed[split..],
+        [
+            test_support::key(true),
+            test_support::key(true),
+            EventKind::Mouse {
+                button: MouseButton::Left,
+                down: true,
+                x: MOVED_TARGET_X,
+                y: MOVED_TARGET_Y
+            },
+            EventKind::Move {
+                x: MOVED_DRAG_POINT_X,
+                y: MOVED_TARGET_Y
+            },
+            EventKind::Wheel {
+                delta: WHEEL,
+                x: MOVED_TARGET_X,
+                y: MOVED_TARGET_Y
+            },
+            test_support::key(false)
+        ]
+    );
+    assert_eq!(
+        desktop.releases.lock().unwrap().len(),
+        MAP_REPEAT_RUNS as usize
+    );
+}
+
+#[test]
+/// A delayed older native query cannot replace a newer compatible map or stop the current run.
+fn late_display_observation_cannot_regress_a_newer_map() {
+    for notified in [false, true] {
+        let desktop = Desktop::with_environment(events(), END, monitor_environment());
+        let session = Session::new(desktop.clone());
+        let weak = Arc::downgrade(&session);
+        let changed = desktop.clone();
+        *desktop.on_inject.lock().unwrap() = Some(Box::new(move || {
+            let (started, observed) = std::sync::mpsc::sync_channel(1);
+            let (release, resume) = std::sync::mpsc::sync_channel(1);
+            *changed.on_observe.lock().unwrap() = Some(Box::new(move || {
+                started.send(()).unwrap();
+                resume.recv_timeout(TIMEOUT).unwrap();
+            }));
+            let session = weak.upgrade().unwrap();
+            let old_session = session.clone();
+            let old = std::thread::spawn(move || old_session.refresh());
+            observed.recv_timeout(TIMEOUT).unwrap();
+            let mut current = monitor_environment().displays;
+            current[0].x = MOVED_ORIGIN_X;
+            current[0].y = MOVED_ORIGIN_Y;
+            *changed.live_displays.lock().unwrap() = Ok(current);
+            if notified {
+                changed.display_revision.fetch_add(1, Ordering::AcqRel);
+            }
+            session.refresh().unwrap();
+            release.send(()).unwrap();
+            old.join().unwrap().unwrap();
+        }));
+        desktop.play(&session).unwrap();
+        assert_eq!(completed(&session).message, crate::playback::COMPLETE);
+        assert!(desktop.events.lock().unwrap().contains(&EventKind::Move {
+            x: MOVED_DRAG_POINT_X,
+            y: MOVED_TARGET_Y
+        }));
+    }
+}
+
+#[test]
+/// A confirmed missing required monitor stops a held-key wait even when another required monitor is temporarily unreadable.
+fn confirmed_display_loss_takes_precedence_over_transient_observation_failure() {
+    let mut metadata = monitor_environment();
+    let mut second = metadata.displays[0].clone();
+    second.x = SECOND_MONITOR_ORIGIN;
+    second.identity.as_mut().unwrap().id = UNUSED_MONITOR_ID.into();
+    metadata.displays.push(second);
+    let mut source = events();
+    for event in &mut source[FIRST_INJECTION..] {
+        event.at = LONG_WAIT;
+    }
+    source.push(Event {
+        at: LONG_WAIT,
+        kind: EventKind::Wheel {
+            delta: WHEEL,
+            x: SECOND_MONITOR_POINT,
+            y: test_support::TEST_Y,
+        },
+    });
+    let desktop = Desktop::with_environment(source, LONG_WAIT, metadata);
+    let session = Session::new(desktop.clone());
+    let weak = Arc::downgrade(&session);
+    let changed = desktop.clone();
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    *desktop.on_inject.lock().unwrap() = Some(Box::new(move || {
+        let mut current = monitor_environment().displays;
+        current[0].scale_factor = 0.0;
+        *changed.live_displays.lock().unwrap() = Ok(current);
+        send.send(weak.upgrade().unwrap().refresh().unwrap())
+            .unwrap();
+    }));
+    desktop.play(&session).unwrap();
+    let observed = receive.recv_timeout(TIMEOUT).unwrap();
+    session.stop().unwrap();
+    let finished = completed(&session);
+    assert_eq!(observed.phase, Phase::Stopping);
+    assert!(finished
+        .message
+        .contains(crate::display_binding::REQUIRED_UNAVAILABLE));
+    assert_eq!(desktop.releases.lock().unwrap().len(), FIRST_INJECTION);
 }
 /// Waits through the public status boundary for worker cleanup, without inspecting session internals.
 fn completed(session: &Session) -> Snapshot {
@@ -595,6 +1079,7 @@ fn invalid_saved_target_prevents_even_the_keyboard_prefix() {
 fn offset_displays(scale: f64) -> RecordingEnvironment {
     let mut environment = test_support::environment();
     environment.displays.push(crate::macro_format::Display {
+        identity: None,
         x: SECOND_DISPLAY_X,
         y: SECOND_DISPLAY_Y,
         width: test_support::TEST_WIDTH,

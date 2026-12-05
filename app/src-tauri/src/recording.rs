@@ -1,5 +1,5 @@
 //! Frozen recording identity, bounded serialization and conversion into the versioned format.
-use crate::input::{Capture, Event, EventKind, MouseButton};
+use crate::input::{Capture, EventKind, MouseButton};
 use crate::macro_format::{
     self, Button, EventData, MacroDocument, NativeKey, PlaybackProperties, RecordedEvent,
     RecordingEnvironment, RepeatMode,
@@ -39,7 +39,11 @@ impl Recording {
         let now: DateTime<Utc> = SystemTime::now().into();
         let timestamp = now.to_rfc3339_opts(SecondsFormat::Millis, true);
         let document = MacroDocument {
-            schema_version: macro_format::SCHEMA_VERSION,
+            schema_version: if environment.coordinate_space == macro_format::MONITOR_COORDINATES {
+                macro_format::MONITOR_SCHEMA_VERSION
+            } else {
+                macro_format::SCHEMA_VERSION
+            },
             id: uuid::Uuid::new_v4().to_string(),
             name: format!("{NAME_PREFIX} {}", now.format(NAME_TIME_FORMAT)),
             created_at: timestamp.clone(),
@@ -78,7 +82,7 @@ impl Recording {
     pub fn accept_capture(&mut self, capture: &Capture, at: Duration, kind: &EventKind) -> bool {
         let replaced = capture.replacement(at, kind);
         let removed = match replaced {
-            Some(event) => event_size(event.at, &event.kind),
+            Some(event) => self.event_size(event.at, &event.kind),
             None => Some(0),
         };
         let Some(baseline) = removed.and_then(|size| self.bytes.checked_sub(size)) else {
@@ -99,7 +103,7 @@ impl Recording {
         if count >= macro_format::MAX_EVENTS {
             return false;
         }
-        let Some(bytes) = event_size(at, kind) else {
+        let Some(bytes) = self.event_size(at, kind) else {
             return false;
         };
         let size = baseline + bytes;
@@ -110,17 +114,30 @@ impl Recording {
         true
     }
     /// Freezes only observed events and duration; held-input cleanup belongs to playback.
-    pub fn freeze(&mut self, capture: &Capture) {
+    pub fn freeze(&mut self, capture: &Capture) -> Result<(), String> {
+        let events = capture
+            .events
+            .iter()
+            .map(|event| self.saved_event(event.at, &event.kind))
+            .collect::<Result<_, _>>()?;
         self.document.duration_ms = milliseconds(capture.duration);
-        self.document.events = capture.events.iter().map(convert_event).collect();
+        self.document.events = events;
+        Ok(())
     }
-}
-
-/// Measures one serialized event and its separator; serialization failure rejects input before capture mutation.
-fn event_size(at: Duration, kind: &EventKind) -> Option<usize> {
-    serde_json::to_vec(&saved_event(at, kind))
-        .ok()
-        .map(|bytes| bytes.len() + EVENT_SEPARATOR_BYTES)
+    /// Measures the actual persisted event, including its display reference, before accepting capture data.
+    fn event_size(&self, at: Duration, kind: &EventKind) -> Option<usize> {
+        serde_json::to_vec(&self.saved_event(at, kind).ok()?)
+            .ok()
+            .map(|bytes| bytes.len() + EVENT_SEPARATOR_BYTES)
+    }
+    /// Adds a monitor-local reference only for the explicit local schema; temporary/legacy captures remain desktop based.
+    fn saved_event(&self, at: Duration, kind: &EventKind) -> Result<RecordedEvent, String> {
+        let mut event = saved_event(at, kind);
+        if self.document.schema_version == macro_format::MONITOR_SCHEMA_VERSION {
+            crate::display_binding::localize(&mut event, &self.document.recording.displays)?;
+        }
+        Ok(event)
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -149,10 +166,6 @@ pub fn environment(layout: String, displays: Vec<macro_format::Display>) -> Reco
 pub fn milliseconds(duration: Duration) -> u64 {
     duration.as_millis() as u64
 }
-/// Converts a retained event without changing its position in the recording.
-fn convert_event(event: &Event) -> RecordedEvent {
-    saved_event(event.at, &event.kind)
-}
 /// Serializes one native event with explicit native key data and signed physical positions.
 pub fn saved_event(at: Duration, kind: &EventKind) -> RecordedEvent {
     let data = match *kind {
@@ -172,6 +185,7 @@ pub fn saved_event(at: Duration, kind: &EventKind) -> RecordedEvent {
         },
     };
     RecordedEvent {
+        display: None,
         at_ms: milliseconds(at),
         data,
         extra: Default::default(),

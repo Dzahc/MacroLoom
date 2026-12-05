@@ -74,6 +74,7 @@ impl Session {
             playback::validate_targets(document)?;
             self.platform
                 .check_playback_environment(&document.recording)?;
+            self.prepare_playback_displays(document)?;
         }
         Ok(())
     }
@@ -153,8 +154,8 @@ impl Session {
         cancel: &AtomicBool,
         start: Instant,
     ) -> Result<(), String> {
-        if let playback::Step::Event(kind) = step {
-            return self.dispatch(kind, cancel);
+        if let playback::Step::Event(index, kind) = step {
+            return self.dispatch(index, kind, cancel);
         }
         self.check_playback()?;
         if cancel.load(Ordering::Acquire) {
@@ -213,7 +214,7 @@ impl Session {
                 state.playback_stage = PlaybackStage::Running;
                 state.interval_end = Some(start.checked_add(deadline).ok_or(STATE_ERROR)?);
             }
-            playback::Step::Event(_) => {}
+            playback::Step::Event(_, _) => {}
         }
         Ok(())
     }
@@ -238,14 +239,21 @@ impl Session {
         }
     }
     /// Checks cancellation before each native event and records only successful transitions for cleanup.
-    fn dispatch(&self, kind: &EventKind, cancel: &AtomicBool) -> Result<(), String> {
+    fn dispatch(&self, index: usize, kind: &EventKind, cancel: &AtomicBool) -> Result<(), String> {
         self.check_playback()?;
         if cancel.load(Ordering::Acquire) {
             return Ok(());
         }
-        self.platform.inject(kind)?;
+        let (kind, revision) = self.resolve_playback_event(index, kind)?;
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if revision.is_some_and(|revision| revision != self.platform.display_revision()) {
+            return Err(crate::playback_displays::UNVERIFIABLE.into());
+        }
+        self.platform.inject(&kind)?;
         // Worker ownership lasts through native completion and tracking, so Stop cannot release too early.
-        track_held(&mut self.lock()?.held, kind);
+        track_held(&mut self.lock()?.held, &kind);
         Ok(())
     }
     /// Observes saved playback compatibility on the status worker; late checks cannot interrupt a newer generation.
@@ -259,7 +267,16 @@ impl Session {
                 .map(|document| (state.generation, document.recording.clone()))
         };
         if let Some((generation, environment)) = observation {
-            if let Err(error) = self.platform.check_playback_environment(&environment) {
+            let result = self
+                .platform
+                .check_playback_environment(&environment)
+                .and_then(|()| {
+                    let mapping = self.displays.lock().map_err(|_| STATE_ERROR)?;
+                    mapping
+                        .incompatibility(generation, self.platform.display_revision())
+                        .map_or(Ok(()), Err)
+                });
+            if let Err(error) = result {
                 self.interrupt_playback_for(generation, &error)?;
             }
         }

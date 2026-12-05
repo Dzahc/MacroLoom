@@ -10,8 +10,6 @@ const END: Duration = Duration::from_millis(1200);
 const OVERHEAD: Duration = Duration::from_millis(40);
 const WHEEL: i32 = -30;
 const FAILURE: &str = "Injected partial action failure";
-const EXTRA_FIELD: &str = "futureMetadata";
-const SCALE_CHANGE: f64 = 1.0;
 const EXPECTED_MICROSECONDS: [u64; 5] = [4000, 2000, 1000, 500, 250];
 const SAMPLE_MILLISECOND: u64 = 1;
 const REPEAT_COUNT: u64 = 3;
@@ -63,7 +61,7 @@ fn repeated_deadlines_preserve_scaled_timing_and_full_intervals_after_cleanup() 
         |step| {
             match step {
                 Step::Run(number) => starts.push((number, clock.now())),
-                Step::Event(_) | Step::Finish => clock.elapsed.set(clock.now() + OVERHEAD),
+                Step::Event(_, _) | Step::Finish => clock.elapsed.set(clock.now() + OVERHEAD),
                 Step::Interval(deadline) => intervals.push(deadline),
             }
             Ok(())
@@ -134,7 +132,7 @@ fn zero_duration_indefinite_runs_stop_without_adding_delays() {
         &clock,
         &cancel,
         |step| {
-            if let Step::Event(_) = step {
+            if let Step::Event(_, _) = step {
                 count += 1;
                 if count == ZERO_RUN_LIMIT {
                     cancel.store(true, Ordering::Release);
@@ -247,26 +245,6 @@ fn cancellation_and_injection_failure_stop_the_schedule() {
     .expect_err("Injection must fail");
     assert_eq!(error, FAILURE);
     assert_eq!(*clock.waits.borrow(), [FIRST]);
-}
-
-#[test]
-/// Extension metadata does not block replay; actual geometry, scale or layout changes do, independently of display power.
-fn environment_comparison_uses_semantic_geometry_and_layout() {
-    let expected = test_support::environment();
-    let mut actual = expected.clone();
-    actual.extra.insert(EXTRA_FIELD.into(), true.into());
-    actual.displays[0]
-        .extra
-        .insert(EXTRA_FIELD.into(), true.into());
-    assert!(compatible(&expected, &actual));
-    actual.displays[0].x = test_support::TEST_X;
-    assert!(!compatible(&expected, &actual));
-    actual = expected.clone();
-    actual.displays[0].scale_factor = test_support::TEST_SCALE + SCALE_CHANGE;
-    assert!(!compatible(&expected, &actual));
-    actual = expected.clone();
-    actual.keyboard_layout = EXTRA_FIELD.into();
-    assert!(!compatible(&expected, &actual));
 }
 
 #[test]

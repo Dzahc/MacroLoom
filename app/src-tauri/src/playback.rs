@@ -1,8 +1,6 @@
 //! Saved-input conversion, environment compatibility and absolute-deadline playback.
 use crate::input::{Capture, Event, EventKind, MouseButton};
-use crate::macro_format::{
-    Button, Display, EventData, MacroDocument, NativeKey, RecordingEnvironment,
-};
+use crate::macro_format::{Button, EventData, MacroDocument, NativeKey};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 #[path = "playback_repeat.rs"]
@@ -20,42 +18,25 @@ const FIRST_EVENT_NUMBER: usize = 1;
 /// Rejects any unreachable positioned event before startup, retaining valid files and preventing partial keyboard playback.
 /// Monitor surfaces use inclusive origins and exclusive far edges; widened arithmetic supports every validated signed origin.
 pub fn validate_targets(document: &MacroDocument) -> Result<(), String> {
+    if document.schema_version == crate::macro_format::MONITOR_SCHEMA_VERSION {
+        return crate::display_binding::validate(document)
+            .map_err(|error| format!("{}: {}", error.field, error.message));
+    }
     for (index, event) in document.events.iter().enumerate() {
-        let Some((x, y)) = mouse_target(&event.data) else {
+        let Some((x, y)) = crate::display_binding::position(&event.data) else {
             continue;
         };
         if !document
             .recording
             .displays
             .iter()
-            .any(|display| on_display(display, x, y))
+            .any(|display| crate::display_binding::contains(display, x, y))
         {
             let number = index + FIRST_EVENT_NUMBER;
             return Err(format!("{INVALID_TARGET}: event {number} at ({x}, {y}). Re-record the macro with mouse targets on a display."));
         }
     }
     Ok(())
-}
-
-/// Returns physical destinations for every supported mouse action; keyboard-only events have no position to validate.
-fn mouse_target(data: &EventData) -> Option<(i32, i32)> {
-    match data {
-        EventData::KeyDown { .. } | EventData::KeyUp { .. } => None,
-        EventData::MouseDown { x, y, .. }
-        | EventData::MouseUp { x, y, .. }
-        | EventData::MouseMove { x, y }
-        | EventData::MouseWheel { x, y, .. } => Some((*x, *y)),
-    }
-}
-
-/// Tests a signed physical point against one monitor without mistaking virtual-desktop gaps for display pixels.
-fn on_display(display: &Display, x: i32, y: i32) -> bool {
-    let x = i64::from(x);
-    let y = i64::from(y);
-    x >= i64::from(display.x)
-        && x < i64::from(display.x) + i64::from(display.width)
-        && y >= i64::from(display.y)
-        && y < i64::from(display.y) + i64::from(display.height)
 }
 
 /// Copies validated events into a speed-scaled stream, retaining ties, repeats and trailing duration.
@@ -126,34 +107,6 @@ fn button_event(button: Button, x: i32, y: i32, down: bool) -> EventKind {
         Button::Right => MouseButton::Right,
     };
     EventKind::Mouse { button, down, x, y }
-}
-
-/// Compares semantic environment values, ignoring extension metadata and monitor enumeration order.
-/// Display power alone is absent from this comparison; the same desktop can play with dark screens.
-pub fn compatible(expected: &RecordingEnvironment, actual: &RecordingEnvironment) -> bool {
-    expected.platform == actual.platform
-        && expected.coordinate_space == actual.coordinate_space
-        && expected.keyboard_layout == actual.keyboard_layout
-        && display_geometry(expected) == display_geometry(actual)
-}
-
-/// Returns canonical signed monitor geometry and scale, excluding unknown preserved metadata.
-fn display_geometry(environment: &RecordingEnvironment) -> Vec<(i32, i32, u32, u32, u64)> {
-    let mut displays: Vec<_> = environment
-        .displays
-        .iter()
-        .map(|display| {
-            (
-                display.x,
-                display.y,
-                display.width,
-                display.height,
-                display.scale_factor.to_bits(),
-            )
-        })
-        .collect();
-    displays.sort_unstable();
-    displays
 }
 
 /// A monotonic run clock; deterministic checks substitute time while retaining the real scheduler.
