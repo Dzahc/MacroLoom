@@ -263,7 +263,7 @@ svg {
   display: grid;
   grid-template-columns:
     minmax(0, 1fr) repeat(3, var(--rename-pencil-size))
-    max-content;
+    max-content var(--rename-pencil-size);
   align-items: center;
   min-height: var(--macro-row-control-size);
   gap: var(--space-control);
@@ -296,6 +296,52 @@ svg {
   font-size: 0.8rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+.macro-order-handle {
+  position: relative;
+  width: var(--rename-pencil-size);
+  height: var(--rename-pencil-size);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  cursor: grab;
+}
+.macro-order-handle svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+}
+.macro-row:hover .macro-order-handle,
+.macro-row:focus-within .macro-order-handle {
+  opacity: 1;
+  pointer-events: auto;
+}
+.macro-order-handle[aria-disabled='true'] {
+  cursor: default;
+}
+.macro-order-handle:active {
+  cursor: grabbing;
+}
+.macro-list li.order-insertion {
+  box-shadow: 0 -2px 0 var(--accent);
+}
+.order-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .empty-library {
   flex: 1;

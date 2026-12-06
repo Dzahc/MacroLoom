@@ -1346,7 +1346,11 @@ fn session_snapshot_is_stable_and_next_start_checks_file_fingerprint() {
     let session = Session::new(desktop.clone());
     let path = std::fs::read_dir(&desktop.folder.path)
         .expect("Fixture folder")
-        .next()
+        .find(|entry| {
+            entry
+                .as_ref()
+                .is_ok_and(|entry| entry.file_name() != crate::repository::manual_order::ORDER_FILE)
+        })
         .expect("Saved file")
         .expect("File entry")
         .path();

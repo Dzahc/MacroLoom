@@ -84,3 +84,33 @@ pub async fn delete_macro(
     .await
     .map_err(|error| error.to_string())?
 }
+
+#[tauri::command]
+/// Saves a complete stable-ID order on a worker under native session/editor exclusion.
+/// Close waits for the mutation result; a failed write cancels exit and preserves the prior order.
+pub async fn reorder_macros(
+    ids: Vec<String>,
+    window: tauri::WebviewWindow,
+    service: State<'_, LibraryService>,
+) -> Result<LibraryState, String> {
+    const MAIN: &str = "main";
+    const WRONG_CALLER: &str = "Reordering is available only in the main library";
+    if window.label() != MAIN {
+        return Err(WRONG_CALLER.into());
+    }
+    AppMode::current().require_library()?;
+    let repository = service.repository()?;
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = app.state::<Arc<crate::session::Session>>();
+        session.mutate_confirmed(None, || {
+            repository.reorder(&ids, |state| {
+                if let Err(error) = app.emit(LIBRARY_EVENT, state) {
+                    eprintln!("Library update delivery failed: {error}");
+                }
+            })
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}

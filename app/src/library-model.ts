@@ -112,6 +112,8 @@ export type LibrarySnapshot = Readonly<{
   playbackAvailable?: boolean;
   /** Stable ID being removed; selection and scrolling remain available while actions are blocked. */
   deleting?: string | null;
+  /** Native order commit excludes further mutations and session starts until its result is known. */
+  reordering?: boolean;
   /** UI confirmation interlock; future native shortcut/session guards must enforce the same exclusion. */
   confirmationOpen?: boolean;
   /** Backend status or controlled presentation; no input operations are inferred from it. */
@@ -207,6 +209,7 @@ function canStartOperation(snapshot: LibrarySnapshot): boolean {
     snapshot.phase === PHASE.idle &&
     !snapshot.loading &&
     !snapshot.deleting &&
+    !snapshot.reordering &&
     !snapshot.confirmationOpen
   );
 }

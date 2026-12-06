@@ -33,6 +33,8 @@ export type LibraryTransport = {
   load: () => Promise<BackendLibraryState>;
   read: (id: string) => Promise<MacroDocument>;
   delete: (id: string) => Promise<BackendLibraryState>;
+  /** @param ids Complete stable-ID permutation. @returns Authoritative committed metadata or an atomic save failure. */
+  reorder?: (ids: readonly string[]) => Promise<BackendLibraryState>;
   /** @param id Selected loaded identity or null. @returns Nothing; reports selection to an adapter that owns asynchronous failure feedback. */
   select?: (id: string | null) => void;
 };
@@ -61,6 +63,8 @@ export class LibraryController {
   private listeners = new Set<() => void>();
   private revision = INITIAL_REVISION;
   private seenFailures = 0;
+  private seenOrderWarnings = 0;
+  private pendingReorder = false;
   private nextOutcome = 0;
   private lastConfigureAttempt = INITIAL_CONFIGURE_ATTEMPT;
   private lastRenameAttempt = INITIAL_CONFIGURE_ATTEMPT;
@@ -130,6 +134,7 @@ export class LibraryController {
       disposed = true;
       this.generation += 1;
       this.pendingDelete = null;
+      this.pendingReorder = false;
       if (unlisten) unlisten();
     };
   }
@@ -219,6 +224,48 @@ export class LibraryController {
     }
   }
 
+  /** @param ids Requested complete sequence. @returns Whether native persistence succeeded; busy/no-op requests never queue. */
+  reorder = async (ids: readonly string[]): Promise<boolean> => {
+    if (
+      !this.transport.reorder ||
+      !canRequest(this.state, ACTION.delete, ids[0])
+    )
+      return false;
+    if (
+      ids.every(
+        /** @param id Candidate identity. @param index Current position. @returns Whether the order is unchanged. */ (
+          id,
+          index,
+        ) => id === this.state.macros[index]?.id,
+      )
+    )
+      return false;
+    const generation = this.generation;
+    this.pendingReorder = true;
+    this.state = { ...this.state, reordering: true };
+    this.notify();
+    try {
+      const result = await this.transport.reorder(ids);
+      if (generation !== this.generation) return false;
+      this.pendingReorder = false;
+      this.apply(result);
+      return true;
+    } catch (reason) {
+      if (generation !== this.generation) return false;
+      this.pendingReorder = false;
+      this.outcome(
+        'failure',
+        `Could not save library order: ${String(reason)}`,
+      );
+      return false;
+    } finally {
+      if (generation === this.generation) {
+        this.state = { ...this.state, reordering: false };
+        this.notify();
+      }
+    }
+  };
+
   /** @param completion Backend-owned saved result. @returns Nothing; reconciles committed metadata and announces each changed save once, preserving selection. */
   configured(completion: ConfigureCompletion): void {
     if (completion.attemptId <= this.lastConfigureAttempt) return;
@@ -279,6 +326,7 @@ export class LibraryController {
   dispose(): void {
     this.queue.dispose();
     this.seenFailures = 0;
+    this.seenOrderWarnings = 0;
   }
 
   /** @param incoming Backend snapshot. @returns Nothing; stale results cannot rewind loading or selection. */
@@ -299,6 +347,7 @@ export class LibraryController {
       loading: incoming.loading,
       writable: incoming.writable,
       deleting,
+      reordering: this.pendingReorder || incoming.reordering === true,
       message:
         target && deleting
           ? `${DELETE_MESSAGE.pending} “${target.name}”…`
@@ -315,6 +364,12 @@ export class LibraryController {
         ),
     );
     this.seenFailures = incoming.failures.length;
+    const warnings = incoming.orderWarnings ?? [];
+    warnings.slice(this.seenOrderWarnings).forEach(
+      /** @param message Order-only diagnostic. @returns Nothing; toast feedback never enters session/library banners. */
+      (message) => this.outcome('failure', message),
+    );
+    this.seenOrderWarnings = warnings.length;
     this.notify();
   }
   /** @param reason Load/subscribe failure. @returns Nothing; ends loading without silently changing storage. */

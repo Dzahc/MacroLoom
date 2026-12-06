@@ -1,5 +1,5 @@
 //! Non-clobbering recording commits and repeatable storage preflight.
-use super::{digest, probe_writable, sorted_summaries, Entry, LibraryState, Repository};
+use super::{digest, manual_order, probe_writable, Entry, LibraryState, Repository};
 use crate::{macro_format, recording::Recording};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -29,7 +29,7 @@ impl Repository {
     /// Probes actual write/delete access before every recording, allowing repaired storage to recover without restart.
     pub fn recording_preflight(&self) -> Result<(), String> {
         let state = self.snapshot()?;
-        if state.loading || state.deleting.is_some() {
+        if state.loading || state.deleting.is_some() || state.reordering {
             return Err(super::DELETE_UNAVAILABLE.into());
         }
         let result =
@@ -88,10 +88,18 @@ impl Repository {
     /// Installs committed metadata and its digest without another disk read; library entries appear only after commit.
     fn install_recording(&self, entry: Entry) -> Result<LibraryState, String> {
         let mut inner = self.lock()?;
+        let id = entry.summary.id.clone();
+        if let Some(order) = &mut inner.order {
+            if !order.contains(&id) {
+                order.push(id.clone());
+            }
+        }
         inner.entries.insert(entry.summary.id.clone(), entry);
-        inner.state.macros = sorted_summaries(&inner.entries);
+        inner.state.macros = manual_order::summaries(&inner);
         inner.state.revision += 1;
-        Ok(inner.state.clone())
+        drop(inner);
+        self.persist_current_order();
+        self.snapshot()
     }
     /// Stages and flushes complete bytes once; atomic move collisions choose another path, never overwrite.
     fn commit_recording(

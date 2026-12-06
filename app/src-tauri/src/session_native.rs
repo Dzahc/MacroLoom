@@ -58,7 +58,7 @@ impl NativePlatform {
             .state::<LibraryService>()
             .repository()?
             .snapshot()?;
-        if library.loading || library.deleting.is_some() {
+        if library.loading || library.deleting.is_some() || library.reordering {
             return Err(LIBRARY_UNAVAILABLE.into());
         }
         Ok(())

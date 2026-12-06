@@ -83,6 +83,33 @@ fn close_during_deletion_waits_and_failure_cancels_exit() {
     }
 }
 
+#[test]
+/// A nonmodal order mutation blocks starts and competing writes, waits on Close, and cancels exit after failure.
+fn order_mutation_excludes_sessions_and_coordinates_close() {
+    for succeeds in [false, true] {
+        let session = Session::new(Arc::new(Desktop::default()));
+        let result = session.mutate_confirmed(None, || {
+            assert!(session.start_request()?.is_none());
+            assert!(session.mutate_confirmed(None, || Ok(())).is_err());
+            assert!(session.editor_operation(|| Ok::<(), String>(())).is_err());
+            assert!(session.request_close()?);
+            assert!(!session.finish_exit()?);
+            if succeeds {
+                Ok(())
+            } else {
+                Err(REJECTED.into())
+            }
+        });
+        assert_eq!(result.is_ok(), succeeds);
+        assert_eq!(session.snapshot().unwrap().close_requested, succeeds);
+        assert_eq!(session.finish_exit().unwrap(), succeeds);
+        if !succeeds {
+            session.request_close().unwrap();
+            assert!(session.finish_exit().unwrap());
+        }
+    }
+}
+
 #[derive(Default)]
 /// A deterministic desktop-effect substitute; never replaces session state or lifecycle logic.
 struct Desktop {

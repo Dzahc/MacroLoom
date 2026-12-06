@@ -18,6 +18,11 @@ import type {
 
 const ID = '68833c94-3d18-4fb2-8a59-0cc72382b616';
 const OTHER_ID = '78833c94-3d18-4fb2-8a59-0cc72382b616';
+const ORDER_FAILURE = 'Could not persist order';
+const ORDER_WARNING =
+  'Library order could not be loaded; showing newest first.';
+const ONE_OUTCOME = 1;
+const FIRST_OUTCOME = 0;
 const DATE = '2026-09-28T21:32:08Z';
 const SUMMARY: StoredMacroSummary = {
   id: ID,
@@ -57,6 +62,110 @@ const DOCUMENT = {
   },
   events: [],
 } satisfies MacroDocument;
+
+void test('order warnings stay timed toasts and a failed reorder preserves the backend order and selection' /** Checks failure feedback through the public controller and queue. */, async () => {
+  const initial = {
+    ...COMPLETE,
+    macros: [SUMMARY, { ...SUMMARY, id: OTHER_ID }],
+    failures: [],
+    orderWarnings: [ORDER_WARNING],
+  };
+  const controller = new LibraryController({
+    /** @returns Disposable native subscription. */
+    listen: () => Promise.resolve(/** Releases fixture listener. */ () => {}),
+    /** @returns Completed discovery with an order-only warning. */
+    load: () => Promise.resolve(initial),
+    /** @returns Existing fixture. */
+    read: () => Promise.resolve(DOCUMENT),
+    /** @returns Unused delete result. */
+    delete: () => Promise.resolve(initial),
+    /** @returns Native failure without a changed backend snapshot. */
+    reorder: () => Promise.reject(new Error(ORDER_FAILURE)),
+  });
+  const disconnect = controller.connect();
+  await new Promise<void>(
+    /** @param resolve Lets loading settle. */ (resolve) =>
+      setImmediate(resolve),
+  );
+  assert.equal(controller.queue.getSnapshot().length, ONE_OUTCOME);
+  assert.equal(
+    controller.queue.getSnapshot()[FIRST_OUTCOME].persistent,
+    undefined,
+  );
+  assert.equal(controller.getSnapshot().message, LABEL.ready);
+  controller.select({ macroId: ID, source: SOURCE.row });
+  assert.equal(await controller.reorder([OTHER_ID, ID]), false);
+  assert.deepEqual(controller.getSnapshot().macros, initial.macros);
+  assert.equal(controller.getSnapshot().selectedId, ID);
+  assert.equal(controller.getSnapshot().reordering, false);
+  assert.equal(controller.getSnapshot().message, LABEL.ready);
+  assert.ok(
+    controller.queue
+      .getSnapshot()
+      .at(-ONE_OUTCOME)
+      ?.message.includes(ORDER_FAILURE),
+  );
+  disconnect();
+  controller.dispose();
+});
+
+void test('reorder commits backend order once, keeps selection, and rejects repeated pending moves' /** Verifies the public controller at the native transport seam. */, async () => {
+  const other = { ...SUMMARY, id: OTHER_ID };
+  const initial = { ...COMPLETE, macros: [SUMMARY, other], failures: [] };
+  let finish: (
+    value: BackendLibraryState,
+  ) => void = /** Inactive completion until native save starts. */ () => {};
+  let writes = 0;
+  const controller = new LibraryController({
+    /** @returns A disposable native event subscription. */
+    listen: () =>
+      Promise.resolve(/** Releases the fixture subscription. */ () => {}),
+    /** @returns Completed startup state. */
+    load: () => Promise.resolve(initial),
+    /** @returns Validated fixture data. */
+    read: () => Promise.resolve(DOCUMENT),
+    /** @returns Unused deletion result. */
+    delete: () => Promise.resolve(initial),
+    /** @returns Pending native order save, deliberately completed later. */
+    reorder: () => {
+      writes++;
+      return new Promise(
+        /** @param resolve Completes the pending order save. */ (resolve) => {
+          finish = resolve;
+        },
+      );
+    },
+  });
+  const disconnect = controller.connect();
+  await new Promise<void>(
+    /** @param resolve Flushes native subscription and loading. */ (resolve) =>
+      setImmediate(resolve),
+  );
+  controller.select({ macroId: ID, source: SOURCE.row });
+  const pending = controller.reorder([OTHER_ID, ID]);
+  await controller.reorder([OTHER_ID, ID]);
+  assert.equal(writes, 1);
+  assert.equal(controller.getSnapshot().reordering, true);
+  finish({
+    ...initial,
+    revision: initial.revision + 1,
+    macros: [other, SUMMARY],
+  });
+  await pending;
+  assert.deepEqual(
+    controller
+      .getSnapshot()
+      .macros.map(
+        /** @param macro Saved entry. @returns Stable identity. */ (macro) =>
+          macro.id,
+      ),
+    [OTHER_ID, ID],
+  );
+  assert.equal(controller.getSnapshot().selectedId, ID);
+  assert.equal(controller.getSnapshot().reordering, false);
+  disconnect();
+  controller.dispose();
+});
 
 void test('progressive snapshots preserve selection, deduplicate persistent failures and reject stale updates' /** @returns A promise checking public controller updates and cleanup at the native transport boundary. */, async () => {
   let receive: (
