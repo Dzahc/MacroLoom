@@ -11,7 +11,8 @@ import { DELETE_TEXT, type DeleteConfirmation } from './delete-confirmation';
 import { ACTION, PHASE, SOURCE, type LibrarySnapshot } from './library-model';
 
 const FOCUS_SELECTOR = {
-  delete: `[data-action="${ACTION.delete}"]`,
+  delete: `.library-toolbar [data-action="${ACTION.delete}"]`,
+  shortcut: '[data-delete-id]:not(:disabled)',
   rows: '[data-macro-id]:not(:disabled)',
   selected: '[data-macro-id][aria-pressed="true"]:not(:disabled)',
   fallback: '.macro-library',
@@ -79,6 +80,15 @@ function returnTarget(
       FOCUS_SELECTOR.delete,
     );
     if (toolbar && !toolbar.disabled) return toolbar;
+  }
+  if (attempt.source === SOURCE.row) {
+    const shortcut = Array.from(
+      owner.querySelectorAll<HTMLButtonElement>(FOCUS_SELECTOR.shortcut),
+    ).find(
+      /** @param element Enabled inline Delete. @returns Whether it launched this attempt. */
+      (element) => element.dataset.deleteId === attempt.target.id,
+    );
+    if (shortcut) return shortcut;
   }
   const row = Array.from(
     owner.querySelectorAll<HTMLButtonElement>(FOCUS_SELECTOR.rows),

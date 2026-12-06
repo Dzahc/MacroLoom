@@ -48,6 +48,7 @@ const FIRST_INDEX = 0;
 const PENCIL_PATTERN = new RegExp(`data-action="${ACTION.rename}"`, 'g');
 const CONFIGURE_SHORTCUT_PATTERN = /<button[^>]*data-configure-id[^>]*>/g;
 const ONE_SHORTCUT = 1;
+const DELETE_SHORTCUT_PATTERN = /<button[^>]*data-delete-id[^>]*>/g;
 const CONFIGURE_BLOCKERS: readonly Partial<LibrarySnapshot>[] = [
   { loading: true },
   { phase: PHASE.saving },
@@ -460,6 +461,33 @@ function pencilEditor(): RenameController {
       }),
   });
 }
+
+/** Selected rows expose an accessible Delete after Configure while every row reserves its space. */
+void test('row Delete follows Configure and uses existing deletion availability', () => {
+  const state = snapshot({ selectedId: SELECTED.id });
+  const markup = render(state);
+  assert.equal(
+    [...markup.matchAll(DELETE_SHORTCUT_PATTERN)].length,
+    ONE_SHORTCUT,
+  );
+  assert.equal(
+    [...markup.matchAll(/class="macro-delete-slot"/g)].length,
+    SAMPLE_MACROS.length,
+  );
+  assert.match(
+    markup,
+    /macro-configure-slot[^]*?macro-delete-slot[^]*?macro-duration/,
+  );
+  assert.doesNotMatch(render(snapshot()), DELETE_SHORTCUT_PATTERN);
+  for (const changes of [{ writable: false }, ...CONFIGURE_BLOCKERS]) {
+    const disabled = render({ ...state, ...changes }).match(
+      DELETE_SHORTCUT_PATTERN,
+    )?.[FIRST_INDEX];
+    assert.ok(disabled);
+    assert.ok(disabled.includes(`aria-label="${LABEL.delete}"`));
+    assert.match(disabled, /\sdisabled=/);
+  }
+});
 
 /** Only a selected macro exposes a pencil, and its button is independent of row selection/playback. */
 void test('selected row has a separate rename pencil while other rows reserve empty space', () => {
