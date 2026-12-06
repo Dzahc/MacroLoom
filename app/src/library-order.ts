@@ -1,9 +1,12 @@
 import {
   ACTION,
+  PHASE,
   canRequest,
   type LibrarySnapshot,
   type MacroSummary,
 } from './library-model.ts';
+import { ORDER_TEXT } from './macro-contract.ts';
+import { LibraryOrderFocus } from './library-order-focus.ts';
 
 export const ORDER_UI = {
   label: 'Reorder macro',
@@ -38,6 +41,21 @@ const EVENT = {
 function modified(event: KeyboardEvent): boolean {
   return event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
 }
+
+/** @param snapshot Current library presentation. @returns Whether focus may remain in the list, including while an order commit is pending. */
+function canKeepFocus(snapshot: LibrarySnapshot): boolean {
+  return snapshot.phase === PHASE.idle && !snapshot.confirmationOpen;
+}
+
+/** @param event Pointer release in CSS viewport coordinates. @param bounds Actual list bounds. @returns Whether the release is inside the commit surface. */
+function insideList(event: PointerEvent, bounds: DOMRect): boolean {
+  return (
+    event.clientX >= bounds.left &&
+    event.clientX <= bounds.right &&
+    event.clientY >= bounds.top &&
+    event.clientY <= bounds.bottom
+  );
+}
 export type SaveOrder = (ids: readonly string[]) => Promise<boolean>;
 type Presentation = Readonly<{
   ids: readonly string[] | null;
@@ -48,7 +66,6 @@ type Drag = {
   id: string;
   pointer: number;
   list: HTMLElement;
-  origin: HTMLElement;
   startX: number;
   startY: number;
   x: number;
@@ -110,7 +127,10 @@ export class LibraryOrderInteraction {
   private frame: number | null = null;
   private pending = false;
   private generation = 0;
-  private focusOrigin: HTMLElement | null = null;
+  private focus = new LibraryOrderFocus(
+    /** Preserves list focus through pending native order events without enabling another mutation. */ () =>
+      this.snapshot !== null && canKeepFocus(this.snapshot),
+  );
 
   /** @returns Stable interaction state for React subscriptions. */
   getSnapshot = (): Presentation => this.state;
@@ -127,10 +147,8 @@ export class LibraryOrderInteraction {
     this.snapshot = snapshot;
     this.save = save;
     if (!canReorder(snapshot)) this.cancel();
-    else if (this.focusOrigin) {
-      this.restore(this.focusOrigin);
-      this.focusOrigin = null;
-    }
+    if (canKeepFocus(snapshot)) this.focus.restore();
+    else this.focus.release();
   }
   /** @returns Whether a move may start now, including synchronous client exclusion before React rerenders. */
   private available(): boolean {
@@ -155,8 +173,10 @@ export class LibraryOrderInteraction {
     const destination = this.destination(event.key, index, ids.length);
     if (destination === null) return;
     event.preventDefault();
-    if (destination !== index)
-      void this.commit(move(ids, id, destination), id, event.target);
+    if (destination !== index) {
+      this.focus.claim(event.target, true);
+      void this.commit(move(ids, id, destination), id);
+    }
   }
   /** @param key Unmodified key. @param index Current position. @param length Library count. @returns Requested bounded position or null for unrelated keys. */
   private destination(
@@ -177,18 +197,22 @@ export class LibraryOrderInteraction {
         return null;
     }
   }
-  /** @param event Native handle press. @param id Loaded identity. @param origin Handle receiving focus restoration. @returns Nothing; capture/listeners exist only for an accepted primary gesture. */
+  /** @param event Native handle press. @param id Loaded identity. @param origin Initiating handle used to locate its list. @returns Nothing; capture/listeners exist only for an accepted primary gesture. */
   start(event: PointerEvent, id: string, origin: HTMLElement): void {
     if (event.button !== ORDER_UI.primary || !this.available()) return;
     const list = origin.closest<HTMLElement>(ORDER_UI.list);
     if (!list) return;
     this.cancel();
     event.preventDefault();
+    if (
+      document.activeElement instanceof HTMLElement &&
+      list.contains(document.activeElement)
+    )
+      this.focus.claim(document.activeElement, false);
     this.drag = {
       id,
       pointer: event.pointerId,
       list,
-      origin,
       startX: event.clientX,
       startY: event.clientY,
       x: event.clientX,
@@ -285,15 +309,14 @@ export class LibraryOrderInteraction {
     const drag = this.drag;
     if (!drag || event.pointerId !== drag.pointer) return;
     const bounds = drag.list.getBoundingClientRect();
-    const inside =
-      event.clientX >= bounds.left &&
-      event.clientX <= bounds.right &&
-      event.clientY >= bounds.top &&
-      event.clientY <= bounds.bottom;
+    const inside = insideList(event, bounds);
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (inside && drag.moved) this.preview();
     const ids = this.state.ids;
-    this.cancel();
-    if (inside && drag.moved && ids)
-      void this.commit(ids, drag.id, drag.origin);
+    this.endDrag(true);
+    if (inside && drag.moved && ids) void this.commit(ids, drag.id);
+    else this.focus.release();
   };
   /** @param event Native cancellation/capture loss. @returns Nothing; unrelated pointers cannot cancel an active drag. */
   private pointerCancel = (event: PointerEvent): void => {
@@ -309,6 +332,10 @@ export class LibraryOrderInteraction {
   };
   /** Releases capture, listeners, and scrolling before clearing preview; repeated cleanup is harmless. */
   cancel = (): void => {
+    this.endDrag(false);
+  };
+  /** @param retainFocus Whether an accepted drop transfers focus ownership to its pending commit. @returns Nothing; releases every drag resource. */
+  private endDrag(retainFocus: boolean): void {
     const drag = this.drag;
     this.drag = null;
     if (this.frame !== null) cancelAnimationFrame(this.frame);
@@ -321,20 +348,20 @@ export class LibraryOrderInteraction {
     if (drag) this.release(drag);
     if (this.state.ids)
       this.setState({ ...this.state, ids: null, draggingId: null });
-  };
+    if (!retainFocus && !this.pending) this.focus.release();
+  }
   /** @param drag Captured gesture. @returns Nothing; browser-initiated loss may have already released capture. */
   private release(drag: Drag): void {
     drag.list.removeEventListener(EVENT.lost, this.pointerCancel);
     if (drag.list.hasPointerCapture(drag.pointer))
       drag.list.releasePointerCapture(drag.pointer);
   }
-  /** @param ids Final permutation. @param id Moving macro. @param origin Original focus target. @returns Completion after native success/failure; abandoned owners cannot restore focus. */
-  private async commit(
-    ids: readonly string[],
-    id: string,
-    origin: HTMLElement,
-  ): Promise<void> {
-    if (!this.available()) return;
+  /** @param ids Final permutation. @param id Moving macro. @returns Completion after native success/failure; abandoned owners cannot restore focus. */
+  private async commit(ids: readonly string[], id: string): Promise<void> {
+    if (!this.available()) {
+      this.focus.release();
+      return;
+    }
     if (
       ids.every(
         /** @param candidate Identity. @param index Position. @returns Whether the effective order is unchanged. */ (
@@ -342,8 +369,10 @@ export class LibraryOrderInteraction {
           index,
         ) => candidate === this.snapshot!.macros[index]?.id,
       )
-    )
+    ) {
+      this.focus.release();
       return;
+    }
     this.pending = true;
     const generation = this.generation;
     try {
@@ -352,37 +381,18 @@ export class LibraryOrderInteraction {
       if (success)
         this.setState({
           ...this.state,
-          announcement: `${this.snapshot!.macros.find(/** @param macro Loaded entry. @returns Identity match. */ (macro) => macro.id === id)?.name ?? 'Macro'}: position ${ids.indexOf(id) + 1} of ${ids.length}`,
+          announcement: `${this.snapshot!.macros.find(/** @param macro Loaded entry. @returns Identity match. */ (macro) => macro.id === id)?.name ?? ORDER_TEXT.fallbackName}: position ${ids.indexOf(id) + 1} of ${ids.length}`,
         });
-      this.focusOrigin = origin;
-      this.restore(origin);
     } catch {
+      if (generation !== this.generation) return;
       this.setState({
         ...this.state,
-        announcement: 'Could not save library order.',
+        announcement: ORDER_TEXT.failureAnnouncement,
       });
-      this.focusOrigin = origin;
-      this.restore(origin);
     } finally {
       this.pending = false;
+      if (generation === this.generation) this.focus.finish();
     }
-  }
-  /** @param origin Stable keyed control. @returns Nothing; preserves user-moved focus and external target focus. */
-  private restore(origin: HTMLElement): void {
-    if (
-      !document.hasFocus() ||
-      !origin.isConnected ||
-      !this.snapshot ||
-      !canReorder(this.snapshot)
-    )
-      return;
-    if (
-      document.activeElement !== origin &&
-      document.activeElement !== document.body
-    )
-      return;
-    origin.focus({ preventScroll: true });
-    origin.scrollIntoView({ block: 'nearest' });
   }
   /** @param state New observable preview/announcement. @returns Nothing; subscribers receive stable snapshots until the next change. */
   private setState(state: Presentation): void {
@@ -395,7 +405,7 @@ export class LibraryOrderInteraction {
   /** Invalidates asynchronous focus delivery and releases all native browser resources on owner cleanup. */
   dispose(): void {
     this.generation++;
-    this.focusOrigin = null;
+    this.focus.release();
     this.cancel();
   }
 }

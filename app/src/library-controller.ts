@@ -12,6 +12,7 @@ import {
   type MacroSummary,
 } from './library-model.ts';
 import type { BackendLibraryState, MacroDocument } from './macro-contract.ts';
+import { ORDER_TEXT } from './macro-contract.ts';
 import type { RecordingOutcome } from './session-contract.ts';
 import {
   MONITOR_TEXT,
@@ -253,10 +254,7 @@ export class LibraryController {
     } catch (reason) {
       if (generation !== this.generation) return false;
       this.pendingReorder = false;
-      this.outcome(
-        'failure',
-        `Could not save library order: ${String(reason)}`,
-      );
+      this.outcome('failure', `${ORDER_TEXT.failure}: ${String(reason)}`);
       return false;
     } finally {
       if (generation === this.generation) {

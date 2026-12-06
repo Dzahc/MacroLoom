@@ -79,3 +79,8 @@ export const LIBRARY_COMMAND = {
   reorder: 'reorder_macros',
 } as const;
 export const LIBRARY_EVENT = 'library-state';
+export const ORDER_TEXT = {
+  failure: 'Could not save library order',
+  failureAnnouncement: 'Could not save library order.',
+  fallbackName: 'Macro',
+} as const;
