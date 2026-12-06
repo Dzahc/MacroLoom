@@ -11,6 +11,8 @@ import { ActionIcon } from './action-icon';
 import { RenameEditor } from './rename-editor';
 import { RenamePencil } from './rename-pencil';
 import { ConfigureShortcut } from './configure-shortcut';
+import { DeleteShortcut } from './delete-shortcut';
+import { useDeleteSuccessFocus } from './delete-success-focus';
 import { restoreRenameFocus } from './rename-focus';
 import type { RenameBinding } from './rename-contract';
 import { useRenameShortcut } from './rename-shortcut';
@@ -313,6 +315,15 @@ function MacroRow({
               />
             )}
           </span>
+          <span className="macro-delete-slot">
+            {selected && (
+              <DeleteShortcut
+                snapshot={props.snapshot}
+                macroId={macro.id}
+                onAction={props.onAction}
+              />
+            )}
+          </span>
           <span className="macro-duration" aria-hidden="true">
             {duration}
           </span>
@@ -412,6 +423,7 @@ export function LibraryView(props: ViewProps) {
     },
     onAction: action,
   };
+  const trackDeleteFocus = useDeleteSuccessFocus(owner, props.snapshot);
   useRenameShortcut(viewProps.snapshot, props.rename);
 
   /** @param request Available typed request; Delete opens a frozen confirmation rather than executing an action. @returns Nothing. */
@@ -479,7 +491,10 @@ export function LibraryView(props: ViewProps) {
     attempt.confirm(
       props.snapshot,
       /** @param id Frozen confirmed identity, forwarded with handled callback failures. */
-      (id) => notifyDelete(props.onDeleteConfirmed, id),
+      (id) => {
+        if (attempt.source === SOURCE.row) trackDeleteFocus(id);
+        notifyDelete(props.onDeleteConfirmed, id);
+      },
     );
   }
 
