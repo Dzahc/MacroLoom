@@ -1,7 +1,7 @@
 //! Atomic metadata-only updates; the disk commit remains authoritative if cache publication fails.
 
 use super::{
-    digest, read_bounded, sorted_summaries, Entry, LibraryState, Repository, DIAGNOSTIC_FILE,
+    digest, manual_order, read_bounded, Entry, LibraryState, Repository, DIAGNOSTIC_FILE,
     DIAGNOSTIC_STORAGE, OUTSIDE_LIBRARY, RESTART_GUIDANCE,
 };
 use crate::macro_format::{
@@ -136,7 +136,7 @@ impl Repository {
     /// Captures only a loaded writable association; no untrusted path or concurrent deletion can reach disk.
     pub(super) fn save_association(&self, id: &str) -> Result<(PathBuf, Vec<u8>), ValidationError> {
         let state = self.snapshot().map_err(storage_error)?;
-        if state.loading || !state.writable || state.deleting.is_some() {
+        if state.loading || !state.writable || state.deleting.is_some() || state.reordering {
             return Err(storage_error(SAVE_UNAVAILABLE));
         }
         let (path, fingerprint) = self.association(id).map_err(storage_error)?;
@@ -149,7 +149,7 @@ impl Repository {
     pub(super) fn install_saved(&self, id: &str, entry: Entry) -> Result<LibraryState, String> {
         let mut inner = self.lock()?;
         inner.entries.insert(id.into(), entry);
-        inner.state.macros = sorted_summaries(&inner.entries);
+        inner.state.macros = manual_order::summaries(&inner);
         inner.state.revision += LIBRARY_REVISION_INCREMENT;
         Ok(inner.state.clone())
     }

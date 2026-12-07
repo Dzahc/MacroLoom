@@ -10,6 +10,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
 
+#[path = "support/library_ordering.rs"]
+mod ordering_tests;
+
 const ID: &str = "68833c94-3d18-4fb2-8a59-0cc72382b616";
 const FILE: &str = "Fill_form.json";
 const BROKEN_FILE: &str = "broken.json";
@@ -76,6 +79,17 @@ const SPEED_ERROR_FIELD: &str = "playback.speed";
 const RUNS_ERROR_FIELD: &str = "playback.totalRuns";
 const INTERVAL_ERROR_FIELD: &str = "playback.intervalMs";
 const SINGLE_FILE_COUNT: usize = 1;
+
+/// Counts macro/staging artifacts while excluding the independently persisted ordering metadata.
+fn non_order_file_count(directory: &std::path::Path) -> usize {
+    fs::read_dir(directory)
+        .unwrap()
+        .filter(|entry| {
+            entry.as_ref().unwrap().file_name()
+                != macroloom_lib::repository::manual_order::ORDER_FILE
+        })
+        .count()
+}
 
 /// Builds a loaded isolated repository; all tests exercise property saves through its public boundary.
 fn loaded_repository(folder: &LibraryFolder) -> Repository {
@@ -147,7 +161,7 @@ fn property_save_commits_complete_metadata_and_survives_restart() {
         disk[fields::PLAYBACK][EVENT_METADATA_FIELD],
         UNKNOWN_METADATA
     );
-    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), SINGLE_FILE_COUNT);
+    assert_eq!(non_order_file_count(&folder.0), SINGLE_FILE_COUNT);
     let restarted = loaded_repository(&folder).read(ID).unwrap();
     assert_eq!(restarted.name, RENAMED_MACRO_NAME);
     assert_eq!(restarted.playback.speed, SPEEDS[DOUBLE_SPEED_INDEX]);
@@ -310,7 +324,7 @@ fn locked_property_file_preserves_previous_version_then_retry_succeeds() {
         DOCUMENT.as_str()
     );
     assert_eq!(repository.read(ID).unwrap().name, MACRO_NAME);
-    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), SINGLE_FILE_COUNT);
+    assert_eq!(non_order_file_count(&folder.0), SINGLE_FILE_COUNT);
     drop(locked);
     assert!(
         repository

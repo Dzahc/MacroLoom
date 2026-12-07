@@ -111,6 +111,7 @@ fn desktop_builder_with_library(
             library_commands::load_library,
             library_commands::macro_snapshot,
             library_commands::delete_macro,
+            library_commands::reorder_macros,
             monitor_commands::monitor_assignment,
             monitor_commands::assign_monitors,
             rename::rename_macro,

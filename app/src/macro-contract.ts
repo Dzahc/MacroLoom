@@ -20,6 +20,8 @@ export type BackendLibraryState = Readonly<{
   deleting: string | null;
   macros: readonly StoredMacroSummary[];
   failures: readonly LoadFailure[];
+  reordering?: boolean;
+  orderWarnings?: readonly string[];
 }>;
 export type NativeKey = Readonly<{
   scanCode: number;
@@ -74,5 +76,11 @@ export const LIBRARY_COMMAND = {
   load: 'load_library',
   snapshot: 'macro_snapshot',
   delete: 'delete_macro',
+  reorder: 'reorder_macros',
 } as const;
 export const LIBRARY_EVENT = 'library-state';
+export const ORDER_TEXT = {
+  failure: 'Could not save library order',
+  failureAnnouncement: 'Could not save library order.',
+  fallbackName: 'Macro',
+} as const;

@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 pub mod display_assignment;
+pub mod manual_order;
 pub mod property_save;
 pub mod recording_save;
 
@@ -65,6 +66,8 @@ pub struct LibraryState {
     pub deleting: Option<String>,
     pub macros: Vec<MacroSummary>,
     pub failures: Vec<LoadFailure>,
+    pub reordering: bool,
+    pub order_warnings: Vec<String>,
 }
 
 /// File association and digest are internal; frontend requests use IDs, never arbitrary paths.
@@ -108,6 +111,8 @@ struct Inner {
     started: bool,
     state: LibraryState,
     entries: HashMap<String, Entry>,
+    order: Option<Vec<String>>,
+    damaged_order: bool,
 }
 /// Executable-relative library repository with progressive loading and lazy action snapshots.
 pub struct Repository {
@@ -129,8 +134,12 @@ impl Repository {
                     deleting: None,
                     macros: Vec::new(),
                     failures: Vec::new(),
+                    reordering: false,
+                    order_warnings: Vec::new(),
                 },
                 entries: HashMap::new(),
+                order: None,
+                damaged_order: false,
             }),
         }
     }
@@ -170,6 +179,7 @@ impl Repository {
         if !self.begin() {
             return;
         }
+        self.load_order();
         match self.discover(&mut publish) {
             Ok(paths) => {
                 for path in paths {
@@ -179,6 +189,7 @@ impl Repository {
             }
             Err(error) => self.failure(&self.directory, error),
         }
+        self.finish_order_discovery();
         if let Ok(mut inner) = self.lock() {
             inner.state.loading = false;
             inner.state.revision += 1;
@@ -207,14 +218,22 @@ impl Repository {
         let path = self.begin_delete(id)?;
         self.publish(&mut publish);
         let result = fs::remove_file(&path).map_err(|error| error.to_string());
-        let state = self.finish_delete(id, result.is_ok())?;
+        self.finish_delete(id, result.is_ok())?;
+        if result.is_ok() {
+            self.persist_current_order();
+        }
+        let state = self.end_delete()?;
         publish(state.clone());
         result.map(|()| state)
     }
     /// Reserves deletion using trusted metadata, never a frontend path; performs no disk I/O.
     fn begin_delete(&self, id: &str) -> Result<PathBuf, String> {
         let mut inner = self.lock()?;
-        if inner.state.loading || !inner.state.writable || inner.state.deleting.is_some() {
+        if inner.state.loading
+            || !inner.state.writable
+            || inner.state.deleting.is_some()
+            || inner.state.reordering
+        {
             return Err(DELETE_UNAVAILABLE.into());
         }
         let entry = inner.entries.get(id).ok_or(SELECTED_UNAVAILABLE)?;
@@ -231,8 +250,14 @@ impl Repository {
         let mut inner = self.lock()?;
         if succeeded {
             inner.entries.remove(id);
-            inner.state.macros = sorted_summaries(&inner.entries);
+            inner.state.macros = manual_order::summaries(&inner);
         }
+        inner.state.revision += 1;
+        Ok(inner.state.clone())
+    }
+    /// Releases deletion only after the macro result and best-effort order persistence are known.
+    fn end_delete(&self) -> Result<LibraryState, String> {
+        let mut inner = self.lock()?;
         inner.state.deleting = None;
         inner.state.revision += 1;
         Ok(inner.state.clone())
@@ -251,7 +276,7 @@ impl Repository {
             Entry::from_document(path, document, digest(&bytes)).map_err(|error| error.message)?;
         let mut inner = self.lock()?;
         inner.entries.insert(id.into(), entry);
-        inner.state.macros = sorted_summaries(&inner.entries);
+        inner.state.macros = manual_order::summaries(&inner);
         inner.state.revision += 1;
         Ok(inner.state.clone())
     }
@@ -356,7 +381,7 @@ impl Repository {
             }
         };
         inner.entries.insert(entry.summary.id.clone(), entry);
-        inner.state.macros = sorted_summaries(&inner.entries);
+        inner.state.macros = manual_order::summaries(&inner);
         inner.state.revision += 1;
     }
     /// Records a file/field failure without modifying the file or hiding successful entries.
@@ -380,7 +405,7 @@ impl Repository {
     /// Captures a trusted association briefly; unknown IDs cannot be used to access other paths.
     fn association(&self, id: &str) -> Result<(PathBuf, Vec<u8>), String> {
         let inner = self.lock()?;
-        if inner.state.deleting.is_some() {
+        if inner.state.deleting.is_some() || inner.state.reordering {
             return Err(DELETE_UNAVAILABLE.into());
         }
         let entry = inner.entries.get(id).ok_or(SELECTED_UNAVAILABLE)?;

@@ -65,6 +65,9 @@ const NATIVE_TRANSPORT: LibraryTransport = {
   /** @param id Confirmed stable identity. @returns Committed library metadata, or a disk/mode rejection. */
   delete: (id) =>
     invoke<BackendLibraryState>(LIBRARY_COMMAND.delete, { macroId: id }),
+  /** @param ids Complete sequence of loaded macro identities. @returns The persisted backend snapshot. */
+  reorder: (ids) =>
+    invoke<BackendLibraryState>(LIBRARY_COMMAND.reorder, { ids }),
 };
 const ACTION_CALLBACK_FAILURE = 'Library action callback failed';
 
@@ -255,6 +258,7 @@ export function LiveLibraryApp({
           rename={rename}
           onSelect={select}
           onAction={action}
+          onReorder={controller.reorder}
           onDeleteConfirmed={confirmDelete}
           onDeleteOpening={openDelete}
           onDeleteCancelled={cancelDelete}

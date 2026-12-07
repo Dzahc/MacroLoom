@@ -12,6 +12,14 @@ import { RenameEditor } from './rename-editor';
 import { RenamePencil } from './rename-pencil';
 import { ConfigureShortcut } from './configure-shortcut';
 import { DeleteShortcut } from './delete-shortcut';
+import {
+  ORDER_UI,
+  canReorder,
+  previewMacros,
+  type LibraryOrderInteraction,
+  type SaveOrder,
+} from './library-order';
+import { useLibraryOrder } from './use-library-order';
 import { useDeleteSuccessFocus } from './delete-success-focus';
 import { restoreRenameFocus } from './rename-focus';
 import type { RenameBinding } from './rename-contract';
@@ -49,6 +57,7 @@ import {
 } from './library-model';
 
 type ViewProps = LibraryCallbacks & {
+  onReorder?: SaveOrder;
   rename?: RenameBinding;
   snapshot: LibrarySnapshot;
   notifications?: ReactNode;
@@ -70,6 +79,52 @@ const MENU_EVENT = {
 const POINTER_CLICK = 'click';
 const FIRST_CLICK = 1;
 const RENAME_ROW_SELECTOR = 'button[data-macro-id]';
+
+/** @param props Loaded identity, availability, and disposable gesture owner. @returns The dedicated focusable reorder handle. */
+function OrderHandle({
+  macro,
+  snapshot,
+  onReorder,
+  ordering,
+}: {
+  macro: MacroSummary;
+  snapshot: LibrarySnapshot;
+  onReorder?: SaveOrder;
+  ordering: LibraryOrderInteraction;
+}) {
+  return (
+    <button
+      type="button"
+      className="macro-order-handle"
+      data-reorder-id={macro.id}
+      aria-label={`${ORDER_UI.label}: ${macro.name}`}
+      title={ORDER_UI.hint}
+      aria-disabled={!onReorder || !canReorder(snapshot)}
+      onKeyDown={
+        /** @param event Handle shortcut. @returns Nothing; preserves Tab navigation. */ (
+          event,
+        ) => ordering.key(event.nativeEvent, macro.id)
+      }
+      onPointerDown={
+        /** @param event Dedicated handle gesture. @returns Nothing; row-body dragging remains inert. */ (
+          event,
+        ) => ordering.start(event.nativeEvent, macro.id, event.currentTarget)
+      }
+      onClick={ignoreHandleClick}
+      onDoubleClick={ignoreHandleClick}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m8 8 4-4 4 4M12 4v16m-4-4 4 4 4-4" />
+      </svg>
+    </button>
+  );
+}
+
+/** @param event Inert handle activation. @returns Nothing; never selects or plays a macro. */
+function ignoreHandleClick(event: MouseEvent<HTMLButtonElement>): void {
+  event.preventDefault();
+  event.stopPropagation();
+}
 
 /**
  * Sends an available action request to the host without changing library state.
@@ -250,10 +305,14 @@ function ContextMenu({
 function MacroRow({
   macro,
   openMenu,
+  ordering,
+  marker,
   ...props
 }: ViewProps & {
   macro: MacroSummary;
   openMenu: (event: MouseEvent, id: string) => void;
+  ordering: LibraryOrderInteraction;
+  marker: boolean;
 }) {
   const selected = macro.id === props.snapshot.selectedId;
   const disabled =
@@ -270,7 +329,10 @@ function MacroRow({
     emit(props, ACTION.play, SOURCE.doubleClick, macro.id);
   }
   return (
-    <li>
+    <li
+      data-order-id={macro.id}
+      className={marker ? 'order-insertion' : undefined}
+    >
       {props.rename?.snapshot.draft?.macroId === macro.id ? (
         <RenameEditor rename={props.rename} />
       ) : (
@@ -292,6 +354,11 @@ function MacroRow({
             onClick={select}
             onDoubleClick={play}
             title={macro.name}
+            onKeyDown={
+              /** @param event Focused row shortcut. @returns Nothing; only local reorder keys are intercepted. */ (
+                event,
+              ) => ordering.key(event.nativeEvent, macro.id)
+            }
           />
           <span className="macro-name" aria-hidden="true">
             {macro.name}
@@ -327,6 +394,12 @@ function MacroRow({
           <span className="macro-duration" aria-hidden="true">
             {duration}
           </span>
+          <OrderHandle
+            macro={macro}
+            snapshot={props.snapshot}
+            onReorder={props.onReorder}
+            ordering={ordering}
+          />
         </div>
       )}
     </li>
@@ -425,6 +498,11 @@ export function LibraryView(props: ViewProps) {
   };
   const trackDeleteFocus = useDeleteSuccessFocus(owner, props.snapshot);
   useRenameShortcut(viewProps.snapshot, props.rename);
+  const { interaction: ordering, preview } = useLibraryOrder(
+    viewProps.snapshot,
+    props.onReorder,
+  );
+  const orderedMacros = previewMacros(props.snapshot, preview.ids);
 
   /** @param request Available typed request; Delete opens a frozen confirmation rather than executing an action. @returns Nothing. */
   function action(request: LibraryAction) {
@@ -553,6 +631,14 @@ export function LibraryView(props: ViewProps) {
         controls={props.sessionControls}
       />
       {props.notifications}
+      <span
+        className="order-announcement"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {preview.announcement}
+      </span>
       <section
         className="macro-library"
         aria-label={LABEL.macros}
@@ -569,13 +655,15 @@ export function LibraryView(props: ViewProps) {
           </div>
         ) : (
           <ul className="macro-list">
-            {props.snapshot.macros.map(
+            {orderedMacros.map(
               /** @param macro Valid entry. @returns Its row keyed by stable identity. */
               (macro) => (
                 <MacroRow
                   key={macro.id}
                   macro={macro}
                   openMenu={openMenu}
+                  ordering={ordering}
+                  marker={preview.draggingId === macro.id}
                   {...viewProps}
                 />
               ),
